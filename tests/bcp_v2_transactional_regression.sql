@@ -27,6 +27,27 @@ BEGIN
   IF EXISTS(SELECT 1 FROM jsonb_array_elements(public.bcp_web_get_state(v_room,v_cmc_ho)->'hand') c WHERE c->>'card_key' NOT LIKE 'HO:%') THEN RAISE EXCEPTION 'TEST_CMC_PRIVATE_HAND'; END IF;
   IF EXISTS(SELECT 1 FROM jsonb_array_elements(v_hand->'hand') c WHERE c->>'macro_id' IS NULL) THEN RAISE EXCEPTION 'TEST_MISSING_MACRO_ID'; END IF;
   IF v_set=1 THEN
+   BEGIN
+    PERFORM public.bcp_web_set_ready(v_room,v_cmd,true);
+    RAISE EXCEPTION 'TEST_READY_WITHOUT_BP_ACCEPTED';
+   EXCEPTION WHEN OTHERS THEN
+    GET STACKED DIAGNOSTICS v_msg=MESSAGE_TEXT;
+    IF v_msg<>'BASIC_PLAN_RECORD_REQUIRED' THEN RAISE; END IF;
+   END;
+   PERFORM public.bcp_web_record_basic_plan_v2(v_room,v_cmt_ho,1::smallint,2::smallint,'QA HO situation','QA site response','QA evidence',false);
+   IF NOT EXISTS(SELECT 1 FROM jsonb_array_elements(public.bcp_web_get_state(v_room,v_cmd)->'basic_plan') a WHERE a->>'role_key'='CMT_HO') THEN RAISE EXCEPTION 'TEST_CMD_REPORT_SCOPE'; END IF;
+   SELECT a->>'session_token' INTO v_token FROM jsonb_array_elements(v_solo->'sessions') a WHERE a->>'role_key'='CMC_NKL';
+   IF EXISTS(SELECT 1 FROM jsonb_array_elements(public.bcp_web_get_state(v_room,v_token)->'basic_plan') a WHERE a->>'role_key'='CMT_HO') THEN RAISE EXCEPTION 'TEST_CMC_WRONG_SITE_REPORT_LEAK'; END IF;
+   PERFORM public.bcp_web_record_basic_plan_v2(v_room,v_cmd,1::smallint,NULL,'QA combined assessment','QA proposal','QA known and unknown facts',false);
+   PERFORM public.bcp_web_set_ready(v_room,v_cmd,true);
+   IF NOT (public.bcp_web_get_state(v_room,v_cmd)->'me'->>'ready_to_lock')::boolean THEN RAISE EXCEPTION 'TEST_READY_AFTER_BP'; END IF;
+   BEGIN
+    PERFORM public.bcp_web_record_basic_plan_v2(v_room,v_cmd,2::smallint,2::smallint,'QA stale','QA stale','QA stale',false);
+    RAISE EXCEPTION 'TEST_STALE_BP_ACCEPTED';
+   EXCEPTION WHEN OTHERS THEN
+    GET STACKED DIAGNOSTICS v_msg=MESSAGE_TEXT;
+    IF v_msg<>'STALE_DECISION_CONTEXT' THEN RAISE; END IF;
+   END;
    SELECT m.macro_id,array_agg(a.card_key ORDER BY a.action_no),sum(a.cash_cost) INTO v_macro,v_keys,v_price
    FROM bcp_private.web_macro_map_v2 m JOIN bcp_private.action_master a USING(card_key)
    WHERE a.site_type='Factory' AND a.owner_label='CMD' AND 'CMD'=ANY(a.allowed_roles)
@@ -61,6 +82,17 @@ BEGIN
   END IF;
   FOR v_round IN 1..4 LOOP
    PERFORM public.bcp_web_admin_override(v_room,v_admin,'reveal_twist');
+   IF v_set=3 AND v_round=2 THEN
+    BEGIN
+     PERFORM public.bcp_web_record_basic_plan_v2(v_room,v_cmd,v_round::smallint,2::smallint,'QA stale twist','QA stale twist','QA stale twist',false);
+     RAISE EXCEPTION 'TEST_STALE_TWIST_ACCEPTED';
+    EXCEPTION WHEN OTHERS THEN
+     GET STACKED DIAGNOSTICS v_msg=MESSAGE_TEXT;
+     IF v_msg<>'STALE_DECISION_CONTEXT' THEN RAISE; END IF;
+    END;
+    PERFORM public.bcp_web_record_basic_plan_v2(v_room,v_cmd,v_round::smallint,3::smallint,'QA updated','QA update response','QA new facts',true);
+    PERFORM public.bcp_web_set_ready(v_room,v_cmd,true);
+   END IF;
    FOR v_action IN
     SELECT s.*,a.allowed_roles,a.owner_label FROM bcp_private.scenario_actions s
     JOIN bcp_private.action_master a USING(card_key)
