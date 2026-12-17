@@ -1503,4 +1503,216 @@ DROP FUNCTION IF EXISTS public.bcp_web_rules_version();
 DROP TABLE IF EXISTS bcp_private.web_macro_map_v2;
 -- Retain expanded constraints so historical V2 role keys are not invalidated. Do not delete history.
 
+CREATE OR REPLACE FUNCTION public.bcp_web_admin_override(p_room_id uuid, p_session_token text, p_action text)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'pg_catalog', 'public', 'bcp_private'
+AS $function$
+declare
+  v_room public.bcp_web_rooms;
+  v_admin uuid;
+  v_has_twist boolean;
+  v_role_count int;
+  v_ready_before int;
+  v_revealed boolean:=false;
+  v_finish boolean;
+  v_score jsonb;
+begin
+  if not bcp_private.web_is_admin(p_room_id,p_session_token) then
+    raise exception 'ADMIN_REQUIRED';
+  end if;
+  if p_action not in ('reveal_twist','end_round','finish_game') then
+    raise exception 'INVALID_ADMIN_ACTION';
+  end if;
+
+  select * into v_room from public.bcp_web_rooms
+  where id=p_room_id for update;
+  if v_room.id is null or v_room.status<>'playing' then
+    raise exception 'GAME_NOT_PLAYING';
+  end if;
+  v_admin:=bcp_private.web_member_id(p_room_id,p_session_token);
+
+  select coalesce(btrim(twist_story),'')<>'' into v_has_twist
+  from bcp_private.scenario_rounds
+  where scenario_set=v_room.scenario_set and round_no=v_room.current_round;
+
+  if p_action='reveal_twist' then
+    if not coalesce(v_has_twist,false) then
+      return jsonb_build_object('revealed',false,'reason','NO_TWIST_THIS_ROUND');
+    end if;
+    if v_room.twist_revealed then
+      return jsonb_build_object('revealed',true,'already',true);
+    end if;
+    update public.bcp_web_rooms set twist_revealed=true,updated_at=now()
+    where id=p_room_id;
+    perform bcp_private.web_reset_ready(p_room_id);
+    perform bcp_private.web_log_event(
+      p_room_id,v_room.current_round,'twist_revealed',v_admin,
+      jsonb_build_object('admin_override',true,'manual_early_reveal',true)
+    );
+    perform bcp_private.web_touch(p_room_id);
+    return jsonb_build_object('revealed',true,'admin_override',true,'round_no',v_room.current_round);
+  end if;
+
+  select count(*),count(*) filter (where ready_to_lock)
+  into v_role_count,v_ready_before
+  from public.bcp_web_members
+  where room_id=p_room_id and role_key is not null and left_at is null;
+  if v_role_count<>7 then raise exception 'ALL_7_ROLES_REQUIRED'; end if;
+
+  if coalesce(v_has_twist,false) and not v_room.twist_revealed and not (v_room.scenario_set=3 and v_room.current_round=3) then
+    update public.bcp_web_rooms set twist_revealed=true,updated_at=now()
+    where id=p_room_id;
+    v_revealed:=true;
+    perform bcp_private.web_log_event(
+      p_room_id,v_room.current_round,'twist_revealed',v_admin,
+      jsonb_build_object('admin_override',true,'auto_reveal_before_lock',true)
+    );
+  end if;
+
+  v_finish:=(p_action='finish_game');
+  update public.bcp_web_rooms set
+    admin_force_finish_pending=v_finish,
+    paused_at=null,
+    pause_round_remaining_seconds=null,
+    pause_twist_remaining_seconds=null,
+    updated_at=now()
+  where id=p_room_id;
+
+  update public.bcp_web_members
+  set ready_to_lock=true,updated_at=now()
+  where room_id=p_room_id and role_key is not null and left_at is null;
+
+  perform bcp_private.web_log_event(
+    p_room_id,v_room.current_round,'admin_override',v_admin,
+    jsonb_build_object('action',p_action,'ready_before',v_ready_before,
+      'ready_after',7,'twist_auto_revealed',v_revealed,'was_paused',v_room.paused_at is not null)
+  );
+  v_score:=bcp_private.web_lock_round_internal(p_room_id,v_admin,true);
+  perform bcp_private.web_log_event(
+    p_room_id,v_room.current_round,'admin_override_completed',v_admin,
+    jsonb_build_object('action',p_action,'round_no',v_room.current_round,
+      'final_status',v_score->'room'->>'status')
+  );
+  return jsonb_build_object('all_ready',true,'ready_roles',7,
+    'ready_before',v_ready_before,'locked_round',v_room.current_round,
+    'twist_auto_revealed',v_revealed,'force_finished',v_finish,'result',v_score);
+end $function$;
+
+CREATE OR REPLACE FUNCTION public.bcp_web_solo_all_ready_and_lock(p_room_id uuid, p_session_token text)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'pg_catalog', 'public', 'bcp_private'
+AS $function$
+declare
+  v_room public.bcp_web_rooms;
+  v_admin_id uuid;
+  v_role_count integer;
+  v_bot_count integer;
+  v_updated integer;
+  v_has_twist boolean;
+  v_result jsonb;
+begin
+  if not bcp_private.web_is_admin(p_room_id,p_session_token) then
+    raise exception 'ADMIN_REQUIRED';
+  end if;
+
+  select * into v_room from public.bcp_web_rooms
+  where id=p_room_id for update;
+  if v_room.id is null or v_room.status<>'playing' then raise exception 'GAME_NOT_PLAYING'; end if;
+  if not coalesce(v_room.is_test_mode,false) then raise exception 'SOLO_TEST_ONLY'; end if;
+  if v_room.paused_at is not null then raise exception 'GAME_PAUSED'; end if;
+
+  select count(*),count(*) filter (where is_bot and left_at is null)
+  into v_role_count,v_bot_count
+  from public.bcp_web_members
+  where room_id=p_room_id and role_key is not null and left_at is null;
+  if v_role_count<>7 or v_bot_count<>7 then raise exception 'SOLO_TEST_7_VIRTUAL_ROLES_REQUIRED'; end if;
+
+  select coalesce(btrim(twist_story),'')<>'' into v_has_twist
+  from bcp_private.scenario_rounds
+  where scenario_set=v_room.scenario_set and round_no=v_room.current_round;
+  if coalesce(v_has_twist,false) and not v_room.twist_revealed then
+    raise exception 'SOLO_REVEAL_TWIST_FIRST';
+  end if;
+
+  update public.bcp_web_members
+  set ready_to_lock=true,updated_at=now()
+  where room_id=p_room_id and role_key is not null and is_bot and left_at is null;
+  get diagnostics v_updated=row_count;
+  if v_updated<>7 then raise exception 'SOLO_TEST_7_VIRTUAL_ROLES_REQUIRED'; end if;
+
+  v_admin_id:=bcp_private.web_member_id(p_room_id,p_session_token);
+  perform bcp_private.web_log_event(
+    p_room_id,v_room.current_round,'solo_all_ready',v_admin_id,
+    jsonb_build_object('ready_roles',7,'mode','solo_test')
+  );
+
+  -- Calls the existing authoritative scorer with its full Ready/Twist guards.
+  v_result:=bcp_private.web_lock_round_internal(p_room_id,v_admin_id,true);
+
+  return jsonb_build_object(
+    'all_ready',true,
+    'ready_roles',7,
+    'locked_round',v_room.current_round,
+    'result',v_result
+  );
+end $function$;
+
+CREATE OR REPLACE FUNCTION public.bcp_web_solo_reveal_twist_now(p_room_id uuid, p_session_token text)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'pg_catalog', 'public', 'bcp_private'
+AS $function$
+declare
+  v_room public.bcp_web_rooms;
+  v_member_id uuid;
+  v_twist_exists boolean;
+  v_bot_count integer;
+  v_role_count integer;
+begin
+  if not bcp_private.web_is_admin(p_room_id,p_session_token) then
+    raise exception 'ADMIN_REQUIRED';
+  end if;
+
+  select * into v_room from public.bcp_web_rooms
+  where id=p_room_id for update;
+  if v_room.id is null or v_room.status<>'playing' then raise exception 'GAME_NOT_PLAYING'; end if;
+  if not coalesce(v_room.is_test_mode,false) then raise exception 'SOLO_TEST_ONLY'; end if;
+  if v_room.paused_at is not null then raise exception 'GAME_PAUSED'; end if;
+
+  select count(*),count(*) filter (where is_bot and left_at is null)
+  into v_role_count,v_bot_count
+  from public.bcp_web_members
+  where room_id=p_room_id and role_key is not null and left_at is null;
+  if v_role_count<>7 or v_bot_count<>7 then raise exception 'SOLO_TEST_7_VIRTUAL_ROLES_REQUIRED'; end if;
+
+  select coalesce(btrim(twist_story),'')<>'' into v_twist_exists
+  from bcp_private.scenario_rounds
+  where scenario_set=v_room.scenario_set and round_no=v_room.current_round;
+
+  if not coalesce(v_twist_exists,false) then
+    return jsonb_build_object('revealed',false,'reason','NO_TWIST_THIS_ROUND');
+  end if;
+
+  if v_room.twist_revealed then
+    return jsonb_build_object('revealed',true,'already',true);
+  end if;
+
+  update public.bcp_web_rooms set twist_revealed=true,updated_at=now()
+  where id=p_room_id;
+
+  perform bcp_private.web_reset_ready(p_room_id);
+  v_member_id:=bcp_private.web_member_id(p_room_id,p_session_token);
+  perform bcp_private.web_log_event(
+    p_room_id,v_room.current_round,'twist_revealed',v_member_id,
+    jsonb_build_object('manual_solo_reveal',true)
+  );
+  perform bcp_private.web_touch(p_room_id);
+
+  return jsonb_build_object('revealed',true,'round_no',v_room.current_round,'manual_solo_reveal',true);
+end $function$;
 COMMIT;
