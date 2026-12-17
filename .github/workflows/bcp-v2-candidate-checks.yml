@@ -1,0 +1,52 @@
+name: BCP V2 candidate checks
+on:
+  push:
+    branches: ['bcp/basic-plan-macro-v2']
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  static:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: JavaScript module syntax
+        run: |
+          set -eu
+          for f in $(find . -maxdepth 2 -name '*.js' -not -path './.git/*'); do
+            cp "$f" /tmp/bcp-check.mjs
+            node --check /tmp/bcp-check.mjs
+          done
+      - name: Candidate contract smoke checks
+        run: |
+          set -eu
+          grep -q "CMD:'CMD · CENTRAL'" app.js
+          grep -q "CMC:'CMC · CENTRAL'" app.js
+          ! grep -q "CMC_HO:'CMC" app.js
+          grep -q "assigned.size===5" app.js
+          grep -q "if v_roles<>5" migrations/20261217_basic_plan_macro_v2.sql
+          grep -q "TEST_SINGLE_GLOBAL_CMC" tests/bcp_v2_transactional_regression.sql
+          grep -q "bcp_web_play_macro_v2" app.js
+          grep -q "bcp_web_record_basic_plan_v2" app.js
+          grep -q "basicPlanPanel" app.js
+          grep -q "BCP_V2_ACTIVE_ROOMS_BLOCK_MIGRATION" migrations/20261217_basic_plan_macro_v2.sql
+          grep -q "TEST_BATCH_COVERAGE" tests/bcp_v2_transactional_regression.sql
+
+  browser-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install Playwright Chromium
+        run: |
+          npm install --no-save @playwright/test@1.56.1
+          npx playwright install --with-deps chromium
+      - name: Start local candidate website
+        run: python3 -m http.server 8765 --bind 127.0.0.1 > /tmp/bcp-http.log 2>&1 &
+      - name: Run browser interaction smoke suite
+        run: npx playwright test tests/bcp_v2_browser_smoke.spec.cjs --browser=chromium --workers=1 --reporter=line

@@ -5,7 +5,7 @@ const {chromium}=require('playwright');
 const src=fs.readFileSync('app.js','utf8').replace(/^import .+$/gm,'');
 const css=fs.readFileSync('styles.css','utf8');
 const script="const SUPABASE_URL='qa';const SUPABASE_PUBLISHABLE_KEY='qa';const createClient=window.__qaCreateClient;\n"+src;
-const roles=['CMC','CMD_HO','CMD_PPD','CMD_NKL','CMT_HO','CMT_PPD','CMT_NKL'];
+const roles=['CMC','CMD','CMT_HO','CMT_PPD','CMT_NKL'];
 const server=http.createServer((_req,res)=>{res.writeHead(200,{'content-type':'text/html'});res.end('<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="app"></div><div id="toast-root"></div></body></html>');});
 (async()=>{
  await new Promise(r=>server.listen(0,'127.0.0.1',r));
@@ -28,17 +28,17 @@ const server=http.createServer((_req,res)=>{res.writeHead(200,{'content-type':'t
        const card=window.__qaState.hand.find(c=>c.card_key===args.p_card_key);
        window.__qaState.placements.push({id:'placed-new',deck_id:'deck-nkl',site:args.p_site,
         card_key:card.card_key,title:card.title,role:card.role,chp_code:card.chp_code,
-        position:window.__qaState.placements.length+1,placed_by_member_id:'p6',cash_cost:card.cash_cost});
+        position:window.__qaState.placements.length+1,placed_by_member_id:'p4',cash_cost:card.cash_cost});
        window.__qaState.room.cash_reserved+=card.cash_cost;
        window.__qaState.room.cash_available-=card.cash_cost;
        window.__qaState.me.ready_to_lock=false;
-       const player=window.__qaState.members.find(m=>m.id==='p6');
+       const player=window.__qaState.members.find(m=>m.id==='p4');
        if(player)player.ready_to_lock=false;
        return {data:{ok:true},error:null};
       }
       if(name==='bcp_web_set_ready'){
        window.__qaState.me.ready_to_lock=args.p_ready;
-       const me=window.__qaState.members.find(m=>m.id==='p6');
+       const me=window.__qaState.members.find(m=>m.id==='p4');
        me.ready_to_lock=args.p_ready;
        return {data:{ready_to_lock:args.p_ready,ready_count:1,round_locked:false},error:null};
       }
@@ -49,11 +49,11 @@ const server=http.createServer((_req,res)=>{res.writeHead(200,{'content-type':'t
     });
    });
    await page.addScriptTag({content:script});
-   const fixture={room:{id:'room-qa',code:'TEST01',status:'playing',current_round:1,
+   const fixture={room:{id:'room-qa',code:'TEST01',status:'playing',current_round:1,rules_version:'basic-plan-macro-v2',
      scenario_set:3,round_ends_at:new Date(Date.now()+200000).toISOString(),
      paused_at:null,twist_revealed:false,twist_reveal_at:null,cash_available:10910000,
      cash_remaining:11000000,cash_reserved:90000,cash_committed:11000000,
-     business_continuity:100},me:{id:'p6',role_key:'CMT_NKL',is_admin:false,ready_to_lock:false},
+     business_continuity:100},me:{id:'p4',role_key:'CMT_NKL',is_admin:false,ready_to_lock:false},
      members:[{id:'a0',display_name:'Facilitator',is_admin:true,role_key:null,online:true,is_bot:false,ready_to_lock:false},
       ...roles.map((role_key,i)=>({id:'p'+i,role_key,display_name:'Player '+i,
        is_admin:false,is_bot:false,online:true,ready_to_lock:false}))],
@@ -62,11 +62,11 @@ const server=http.createServer((_req,res)=>{res.writeHead(200,{'content-type':'t
        detail:'Exercise action card',role:'CMT',cash_cost:10000})),
      placements:Array.from({length:9},(_,i)=>({id:'placed-'+i,deck_id:'deck-nkl',site:'NKL',
        card_key:'Factory:CHP-4:'+(i+10),title:'Existing Card '+i,role:'CMT',chp_code:'CHP-4',
-       position:i+1,placed_by_member_id:'p6',cash_cost:10000})),
-     round_results:[],server_now:new Date().toISOString()};
+       position:i+1,placed_by_member_id:'p4',cash_cost:10000})),
+     round_results:[],basic_plan:[],server_now:new Date().toISOString()};
    await page.evaluate(data=>{
     window.__qaState=data;
-    session={roomId:'room-qa',token:'p6'};
+    session={roomId:'room-qa',token:'p4'};
     state=structuredClone(data);
     selectedChp='CHP-4';
     game();
@@ -128,7 +128,7 @@ const server=http.createServer((_req,res)=>{res.writeHead(200,{'content-type':'t
    assert.ok(await page.locator('.admin-member').count(),'Admin not in live roster '+width);
    assert.ok(await page.getByText('Admin เข้าสู่ Simulation แล้ว').count(),'Admin spectator view missing '+width);
    assert.deepEqual(errors,[],width+'px browser script errors');
-   console.log('PASS '+width+'px: stable DOM/scroll, nested placement, Admin eighth role, no JS errors');
+   console.log('PASS '+width+'px: stable DOM/scroll, nested placement, Admin sixth (non-player) role, no JS errors');
    await page.close();
   }
  }finally{await browser.close();await new Promise(r=>server.close(r));}
