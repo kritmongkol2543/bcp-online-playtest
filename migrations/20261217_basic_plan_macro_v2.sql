@@ -10,13 +10,13 @@ DO $guard$ BEGIN
  END IF;
 END $guard$;
 ALTER TABLE public.bcp_web_members DROP CONSTRAINT bcp_web_members_role_key_check;
-ALTER TABLE public.bcp_web_members ADD CONSTRAINT bcp_web_members_role_key_check CHECK (role_key IS NULL OR role_key IN ('CMC','CMD_HO','CMD_PPD','CMD_NKL','CMC_HO','CMC_PPD','CMC_NKL','CMD','CMT_HO','CMT_PPD','CMT_NKL'));
+ALTER TABLE public.bcp_web_members ADD CONSTRAINT bcp_web_members_role_key_check CHECK (role_key IS NULL OR role_key IN ('CMC','CMD_HO','CMD_PPD','CMD_NKL','CMC','CMD','CMT_HO','CMT_PPD','CMT_NKL'));
 ALTER TABLE public.bcp_web_members DROP CONSTRAINT bcp_web_members_pending_role_valid;
-ALTER TABLE public.bcp_web_members ADD CONSTRAINT bcp_web_members_pending_role_valid CHECK (pending_role_key IS NULL OR pending_role_key IN ('CMC','CMD_HO','CMD_PPD','CMD_NKL','CMC_HO','CMC_PPD','CMC_NKL','CMD','CMT_HO','CMT_PPD','CMT_NKL'));
+ALTER TABLE public.bcp_web_members ADD CONSTRAINT bcp_web_members_pending_role_valid CHECK (pending_role_key IS NULL OR pending_role_key IN ('CMC','CMD_HO','CMD_PPD','CMD_NKL','CMC','CMD','CMT_HO','CMT_PPD','CMT_NKL'));
 CREATE TABLE bcp_private.web_basic_plan_records_v2 (
  room_id uuid NOT NULL REFERENCES public.bcp_web_rooms(id) ON DELETE CASCADE,
  round_no smallint NOT NULL CHECK (round_no BETWEEN 1 AND 4),
- role_key text NOT NULL CHECK (role_key IN ('CMD','CMC_HO','CMC_PPD','CMC_NKL','CMT_HO','CMT_PPD','CMT_NKL')),
+ role_key text NOT NULL CHECK (role_key IN ('CMD','CMC','CMT_HO','CMT_PPD','CMT_NKL')),
  member_id uuid NOT NULL REFERENCES public.bcp_web_members(id) ON DELETE CASCADE,
  crisis_level smallint CHECK (crisis_level BETWEEN 1 AND 3),
  situation text NOT NULL CHECK (char_length(situation) BETWEEN 1 AND 1200),
@@ -383,8 +383,8 @@ begin
   from public.bcp_web_members
   where room_id=p_room_id and role_key is not null and left_at is null;
 
-  if v_roles<>7 then
-    raise exception 'ALL_7_ROLES_REQUIRED';
+  if v_roles<>5 then
+    raise exception 'ALL_5_ROLES_REQUIRED';
   end if;
 
   if p_require_ready then
@@ -393,8 +393,8 @@ begin
     where room_id=p_room_id
       and role_key is not null and left_at is null
       and ready_to_lock;
-    if v_ready<>7 then
-      raise exception 'ALL_7_PLAYERS_MUST_BE_READY';
+    if v_ready<>5 then
+      raise exception 'ALL_5_PLAYERS_MUST_BE_READY';
     end if;
   end if;
 
@@ -793,7 +793,7 @@ AS $function$
 declare v_room public.bcp_web_rooms;v_member public.bcp_web_members;v_actor uuid;
 begin
  if not bcp_private.web_is_admin(p_room_id,p_session_token) then raise exception 'ADMIN_REQUIRED';end if;
- if p_role_key is not null and p_role_key not in ('CMC_HO','CMC_PPD','CMC_NKL','CMD','CMT_HO','CMT_PPD','CMT_NKL')
+ if p_role_key is not null and p_role_key not in ('CMC','CMD','CMT_HO','CMT_PPD','CMT_NKL')
  then raise exception 'INVALID_ROLE';end if;
 
  select * into v_room from public.bcp_web_rooms where id=p_room_id for update;
@@ -880,7 +880,7 @@ begin
   where id=p_room_id;
 
   foreach v_role in array array[
-    'CMC_HO','CMC_PPD','CMC_NKL','CMD','CMT_HO','CMT_PPD','CMT_NKL'
+    'CMC','CMD','CMT_HO','CMT_PPD','CMT_NKL'
   ]
   loop
     v_token:=bcp_private.web_new_token();
@@ -911,7 +911,7 @@ begin
 
   v_actor:=bcp_private.web_member_id(p_room_id,p_session_token);
   perform bcp_private.web_log_event(
-    p_room_id,null,'solo_test_enabled',v_actor,jsonb_build_object('roles',7)
+    p_room_id,null,'solo_test_enabled',v_actor,jsonb_build_object('roles',5)
   );
   perform bcp_private.web_touch(p_room_id);
 
@@ -1069,7 +1069,7 @@ begin
     'basic_plan',(
       select coalesce(jsonb_agg(jsonb_build_object('role_key',b.role_key,'crisis_level',b.crisis_level,'situation',b.situation,'proposed_response',b.proposed_response,'rationale',b.rationale,'twist_reviewed',b.twist_reviewed,'submitted_at',b.submitted_at) order by b.role_key),'[]'::jsonb)
       from bcp_private.web_basic_plan_records_v2 b where b.room_id=p_room_id and b.round_no=v_room.current_round
-        and (v_member.is_admin or v_member.role_key='CMD' or (v_member.role_key is not null and (b.role_key='CMD' or b.role_key=v_member.role_key or bcp_private.web_role_site(b.role_key)=v_site)))
+        and (v_member.is_admin or v_member.role_key in ('CMD','CMC') or (v_member.role_key is not null and (b.role_key in ('CMD','CMC') or b.role_key=v_member.role_key or bcp_private.web_role_site(b.role_key)=v_site)))
     ),
     'hand',v_hand,
     'members',(
@@ -1424,7 +1424,7 @@ begin
   if not bcp_private.web_is_admin(p_room_id,p_session_token) then
     raise exception 'ADMIN_REQUIRED';
   end if;
-  if p_role_key not in ('CMC_HO','CMC_PPD','CMC_NKL','CMD','CMT_HO','CMT_PPD','CMT_NKL') then
+  if p_role_key not in ('CMC','CMD','CMT_HO','CMT_PPD','CMT_NKL') then
     raise exception 'INVALID_ROLE';
   end if;
 
@@ -1650,7 +1650,7 @@ begin
          count(*) filter(where role_key is not null and ready_to_lock)
     into v_role_count,v_ready_count
     from public.bcp_web_members where room_id=p_room_id and left_at is null;
-  if p_ready and v_role_count=7 and v_ready_count=7 then
+  if p_ready and v_role_count=5 and v_ready_count=5 then
     select coalesce(nullif(btrim(twist_story),''),'')<>''
       into v_has_twist from bcp_private.scenario_rounds
       where scenario_set=v_room.scenario_set and round_no=v_room.current_round;
@@ -1665,7 +1665,7 @@ begin
     'ready_count',v_ready_count,'role_count',v_role_count,
     'round_locked',v_auto_locked is not null,
     'locked_round',case when v_auto_locked is not null then v_room.current_round else null end,
-    'waiting_for_twist',p_ready and v_ready_count=7 and coalesce(v_has_twist,false)
+    'waiting_for_twist',p_ready and v_ready_count=5 and coalesce(v_has_twist,false)
       and not v_room.twist_revealed and not (v_room.scenario_set=3 and v_room.current_round=3)
   );
 end $function$;
@@ -1694,7 +1694,7 @@ begin
     and role_key is not null
     and left_at is null;
 
-  if v_roles<>7 or exists (select 1 from public.bcp_web_members where room_id=p_room_id and left_at is null and role_key is not null and role_key not in ('CMC_HO','CMC_PPD','CMC_NKL','CMD','CMT_HO','CMT_PPD','CMT_NKL')) then raise exception 'ALL_7_ROLES_REQUIRED'; end if;
+  if v_roles<>5 or exists (select 1 from public.bcp_web_members where room_id=p_room_id and left_at is null and role_key is not null and role_key not in ('CMC','CMD','CMT_HO','CMT_PPD','CMT_NKL')) then raise exception 'ALL_5_ROLES_REQUIRED'; end if;
 
   select count(*) into v_available_roles
   from public.bcp_web_members
@@ -1703,7 +1703,7 @@ begin
     and left_at is null
     and (is_bot or last_seen_at > now()-interval '90 seconds');
 
-  if v_available_roles<>7 then raise exception 'ALL_7_ROLES_MUST_BE_ONLINE'; end if;
+  if v_available_roles<>5 then raise exception 'ALL_5_ROLES_MUST_BE_ONLINE'; end if;
 
   update public.bcp_web_rooms
   set status='playing',
@@ -1761,7 +1761,7 @@ BEGIN
  IF v_room.paused_at IS NOT NULL THEN RAISE EXCEPTION 'GAME_PAUSED'; END IF;
  IF p_round_no IS DISTINCT FROM v_room.current_round OR p_twist_reviewed IS DISTINCT FROM v_room.twist_revealed THEN RAISE EXCEPTION 'STALE_DECISION_CONTEXT'; END IF;
  SELECT * INTO v_member FROM public.bcp_web_members WHERE id=bcp_private.web_member_id(p_room_id,p_session_token) AND left_at IS NULL;
- IF v_member.id IS NULL OR COALESCE(v_member.role_key,'') NOT IN ('CMD','CMC_HO','CMC_PPD','CMC_NKL','CMT_HO','CMT_PPD','CMT_NKL') THEN RAISE EXCEPTION 'ROLE_REQUIRED'; END IF;
+ IF v_member.id IS NULL OR COALESCE(v_member.role_key,'') NOT IN ('CMD','CMC','CMT_HO','CMT_PPD','CMT_NKL') THEN RAISE EXCEPTION 'ROLE_REQUIRED'; END IF;
  IF (p_crisis_level IS NOT NULL AND p_crisis_level NOT BETWEEN 1 AND 3) OR char_length(btrim(coalesce(p_situation,''))) NOT BETWEEN 1 AND 1200 OR char_length(btrim(coalesce(p_proposed_response,''))) NOT BETWEEN 1 AND 1200 OR char_length(btrim(coalesce(p_rationale,''))) NOT BETWEEN 1 AND 1200 THEN
   RAISE EXCEPTION 'INVALID_BASIC_PLAN_RECORD';
  END IF;
@@ -1891,6 +1891,219 @@ begin
       from public.bcp_web_events e where e.room_id=p_room_id
     )
   );
+end $function$;
+
+CREATE OR REPLACE FUNCTION public.bcp_web_admin_override(p_room_id uuid, p_session_token text, p_action text)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'pg_catalog', 'public', 'bcp_private'
+AS $function$
+declare
+  v_room public.bcp_web_rooms;
+  v_admin uuid;
+  v_has_twist boolean;
+  v_role_count int;
+  v_ready_before int;
+  v_revealed boolean:=false;
+  v_finish boolean;
+  v_score jsonb;
+begin
+  if not bcp_private.web_is_admin(p_room_id,p_session_token) then
+    raise exception 'ADMIN_REQUIRED';
+  end if;
+  if p_action not in ('reveal_twist','end_round','finish_game') then
+    raise exception 'INVALID_ADMIN_ACTION';
+  end if;
+
+  select * into v_room from public.bcp_web_rooms
+  where id=p_room_id for update;
+  if v_room.id is null or v_room.status<>'playing' then
+    raise exception 'GAME_NOT_PLAYING';
+  end if;
+  v_admin:=bcp_private.web_member_id(p_room_id,p_session_token);
+
+  select coalesce(btrim(twist_story),'')<>'' into v_has_twist
+  from bcp_private.scenario_rounds
+  where scenario_set=v_room.scenario_set and round_no=v_room.current_round;
+
+  if p_action='reveal_twist' then
+    if not coalesce(v_has_twist,false) then
+      return jsonb_build_object('revealed',false,'reason','NO_TWIST_THIS_ROUND');
+    end if;
+    if v_room.twist_revealed then
+      return jsonb_build_object('revealed',true,'already',true);
+    end if;
+    update public.bcp_web_rooms set twist_revealed=true,updated_at=now()
+    where id=p_room_id;
+    perform bcp_private.web_reset_ready(p_room_id);
+    perform bcp_private.web_log_event(
+      p_room_id,v_room.current_round,'twist_revealed',v_admin,
+      jsonb_build_object('admin_override',true,'manual_early_reveal',true)
+    );
+    perform bcp_private.web_touch(p_room_id);
+    return jsonb_build_object('revealed',true,'admin_override',true,'round_no',v_room.current_round);
+  end if;
+
+  select count(*),count(*) filter (where ready_to_lock)
+  into v_role_count,v_ready_before
+  from public.bcp_web_members
+  where room_id=p_room_id and role_key is not null and left_at is null;
+  if v_role_count<>5 then raise exception 'ALL_5_ROLES_REQUIRED'; end if;
+
+  if coalesce(v_has_twist,false) and not v_room.twist_revealed and not (v_room.scenario_set=3 and v_room.current_round=3) then
+    update public.bcp_web_rooms set twist_revealed=true,updated_at=now()
+    where id=p_room_id;
+    v_revealed:=true;
+    perform bcp_private.web_log_event(
+      p_room_id,v_room.current_round,'twist_revealed',v_admin,
+      jsonb_build_object('admin_override',true,'auto_reveal_before_lock',true)
+    );
+  end if;
+
+  v_finish:=(p_action='finish_game');
+  update public.bcp_web_rooms set
+    admin_force_finish_pending=v_finish,
+    paused_at=null,
+    pause_round_remaining_seconds=null,
+    pause_twist_remaining_seconds=null,
+    updated_at=now()
+  where id=p_room_id;
+
+  update public.bcp_web_members
+  set ready_to_lock=true,updated_at=now()
+  where room_id=p_room_id and role_key is not null and left_at is null;
+
+  perform bcp_private.web_log_event(
+    p_room_id,v_room.current_round,'admin_override',v_admin,
+    jsonb_build_object('action',p_action,'ready_before',v_ready_before,
+      'ready_after',5,'twist_auto_revealed',v_revealed,'was_paused',v_room.paused_at is not null)
+  );
+  v_score:=bcp_private.web_lock_round_internal(p_room_id,v_admin,true);
+  perform bcp_private.web_log_event(
+    p_room_id,v_room.current_round,'admin_override_completed',v_admin,
+    jsonb_build_object('action',p_action,'round_no',v_room.current_round,
+      'final_status',v_score->'room'->>'status')
+  );
+  return jsonb_build_object('all_ready',true,'ready_roles',5,
+    'ready_before',v_ready_before,'locked_round',v_room.current_round,
+    'twist_auto_revealed',v_revealed,'force_finished',v_finish,'result',v_score);
+end $function$;
+
+CREATE OR REPLACE FUNCTION public.bcp_web_solo_all_ready_and_lock(p_room_id uuid, p_session_token text)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'pg_catalog', 'public', 'bcp_private'
+AS $function$
+declare
+  v_room public.bcp_web_rooms;
+  v_admin_id uuid;
+  v_role_count integer;
+  v_bot_count integer;
+  v_updated integer;
+  v_has_twist boolean;
+  v_result jsonb;
+begin
+  if not bcp_private.web_is_admin(p_room_id,p_session_token) then
+    raise exception 'ADMIN_REQUIRED';
+  end if;
+
+  select * into v_room from public.bcp_web_rooms
+  where id=p_room_id for update;
+  if v_room.id is null or v_room.status<>'playing' then raise exception 'GAME_NOT_PLAYING'; end if;
+  if not coalesce(v_room.is_test_mode,false) then raise exception 'SOLO_TEST_ONLY'; end if;
+  if v_room.paused_at is not null then raise exception 'GAME_PAUSED'; end if;
+
+  select count(*),count(*) filter (where is_bot and left_at is null)
+  into v_role_count,v_bot_count
+  from public.bcp_web_members
+  where room_id=p_room_id and role_key is not null and left_at is null;
+  if v_role_count<>5 or v_bot_count<>5 then raise exception 'SOLO_TEST_5_VIRTUAL_ROLES_REQUIRED'; end if;
+
+  select coalesce(btrim(twist_story),'')<>'' into v_has_twist
+  from bcp_private.scenario_rounds
+  where scenario_set=v_room.scenario_set and round_no=v_room.current_round;
+  if coalesce(v_has_twist,false) and not v_room.twist_revealed then
+    raise exception 'SOLO_REVEAL_TWIST_FIRST';
+  end if;
+
+  update public.bcp_web_members
+  set ready_to_lock=true,updated_at=now()
+  where room_id=p_room_id and role_key is not null and is_bot and left_at is null;
+  get diagnostics v_updated=row_count;
+  if v_updated<>5 then raise exception 'SOLO_TEST_5_VIRTUAL_ROLES_REQUIRED'; end if;
+
+  v_admin_id:=bcp_private.web_member_id(p_room_id,p_session_token);
+  perform bcp_private.web_log_event(
+    p_room_id,v_room.current_round,'solo_all_ready',v_admin_id,
+    jsonb_build_object('ready_roles',5,'mode','solo_test')
+  );
+
+  -- Calls the existing authoritative scorer with its full Ready/Twist guards.
+  v_result:=bcp_private.web_lock_round_internal(p_room_id,v_admin_id,true);
+
+  return jsonb_build_object(
+    'all_ready',true,
+    'ready_roles',5,
+    'locked_round',v_room.current_round,
+    'result',v_result
+  );
+end $function$;
+
+CREATE OR REPLACE FUNCTION public.bcp_web_solo_reveal_twist_now(p_room_id uuid, p_session_token text)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'pg_catalog', 'public', 'bcp_private'
+AS $function$
+declare
+  v_room public.bcp_web_rooms;
+  v_member_id uuid;
+  v_twist_exists boolean;
+  v_bot_count integer;
+  v_role_count integer;
+begin
+  if not bcp_private.web_is_admin(p_room_id,p_session_token) then
+    raise exception 'ADMIN_REQUIRED';
+  end if;
+
+  select * into v_room from public.bcp_web_rooms
+  where id=p_room_id for update;
+  if v_room.id is null or v_room.status<>'playing' then raise exception 'GAME_NOT_PLAYING'; end if;
+  if not coalesce(v_room.is_test_mode,false) then raise exception 'SOLO_TEST_ONLY'; end if;
+  if v_room.paused_at is not null then raise exception 'GAME_PAUSED'; end if;
+
+  select count(*),count(*) filter (where is_bot and left_at is null)
+  into v_role_count,v_bot_count
+  from public.bcp_web_members
+  where room_id=p_room_id and role_key is not null and left_at is null;
+  if v_role_count<>5 or v_bot_count<>5 then raise exception 'SOLO_TEST_5_VIRTUAL_ROLES_REQUIRED'; end if;
+
+  select coalesce(btrim(twist_story),'')<>'' into v_twist_exists
+  from bcp_private.scenario_rounds
+  where scenario_set=v_room.scenario_set and round_no=v_room.current_round;
+
+  if not coalesce(v_twist_exists,false) then
+    return jsonb_build_object('revealed',false,'reason','NO_TWIST_THIS_ROUND');
+  end if;
+
+  if v_room.twist_revealed then
+    return jsonb_build_object('revealed',true,'already',true);
+  end if;
+
+  update public.bcp_web_rooms set twist_revealed=true,updated_at=now()
+  where id=p_room_id;
+
+  perform bcp_private.web_reset_ready(p_room_id);
+  v_member_id:=bcp_private.web_member_id(p_room_id,p_session_token);
+  perform bcp_private.web_log_event(
+    p_room_id,v_room.current_round,'twist_revealed',v_member_id,
+    jsonb_build_object('manual_solo_reveal',true)
+  );
+  perform bcp_private.web_touch(p_room_id);
+
+  return jsonb_build_object('revealed',true,'round_no',v_room.current_round,'manual_solo_reveal',true);
 end $function$;
 
 COMMIT;
