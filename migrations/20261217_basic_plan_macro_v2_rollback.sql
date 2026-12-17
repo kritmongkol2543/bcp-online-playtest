@@ -1413,6 +1413,90 @@ begin
     'twist_reveal_at',v_room.twist_reveal_at,'twist_revealed',v_room.twist_revealed
   );
 end $function$;
+CREATE OR REPLACE FUNCTION public.bcp_web_get_debrief(p_room_id uuid, p_session_token text)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'pg_catalog', 'public', 'bcp_private'
+AS $function$
+declare
+  v_member_id uuid;
+  v_room public.bcp_web_rooms;
+begin
+  v_member_id:=bcp_private.web_member_id(p_room_id,p_session_token);
+  if v_member_id is null then raise exception 'MEMBER_REQUIRED'; end if;
+
+  select * into v_room from public.bcp_web_rooms where id=p_room_id;
+  if v_room.id is null then raise exception 'ROOM_NOT_FOUND'; end if;
+  if v_room.status<>'completed' then raise exception 'DEBRIEF_AVAILABLE_AFTER_ROUND_4'; end if;
+
+  return jsonb_build_object(
+    'room',jsonb_build_object(
+      'id',v_room.id,'code',v_room.code,'title',v_room.title,
+      'business_continuity',v_room.business_continuity,
+      'starting_cash',v_room.starting_cash,'cash_remaining',v_room.cash_remaining
+    ),
+    'rounds',(
+      select coalesce(jsonb_agg(jsonb_build_object(
+        'round_no',rr.round_no,
+        'summary',jsonb_build_object(
+          'bc_loss',rr.bc_loss,'bc_after',rr.bc_after,
+          'cash_used_round',rr.cash_used_round,'cash_after',rr.cash_after,
+          'outcome',rr.outcome,'locked_at',rr.locked_at
+        ),
+        'scoring',sd.details
+      ) order by rr.round_no),'[]'::jsonb)
+      from public.bcp_web_round_results rr
+      left join bcp_private.web_round_scoring_details sd
+        on sd.room_id=rr.room_id and sd.round_no=rr.round_no
+      where rr.room_id=p_room_id
+    ),
+    'answer_key',(
+      select coalesce(jsonb_agg(jsonb_build_object(
+        'round_no',sa.round_no,'site',sa.site,'chp_code',sa.chp_code,
+        'level',sa.actual_level,'source',case when v_room.scenario_set=3 and sa.round_no=3 and sa.site='PPD' and sa.source='Twist' then 'Base' else sa.source end,'seq',sa.seq,
+        'card_key',sa.card_key,'title',am.action_title,'detail',am.detail,
+        'role',am.owner_label,'cash_cost',am.cash_cost,'bc_loss',sa.bc_loss
+      ) order by sa.round_no,sa.site,sa.chp_code,sa.seq),'[]'::jsonb)
+      from bcp_private.scenario_actions sa
+      join bcp_private.action_master am on am.card_key=sa.card_key
+      where sa.scenario_set=v_room.scenario_set and sa.round_no<=v_room.current_round
+        and (
+          v_room.scenario_set<>3 or sa.round_no<>3 or sa.source<>'Twist'
+          or exists (
+            select 1
+            from bcp_private.web_round_scoring_details d,
+                 lateral jsonb_array_elements(d.details->'expected_chps') ec
+            where d.room_id=p_room_id and d.round_no=3
+              and ec->>'site'=sa.site and ec->>'chp_code'=sa.chp_code
+              and (ec->>'expected_cards')::int >= case when sa.site='PPD' then 3 else 1 end
+          )
+        )
+    ),
+    'card_catalog',(
+      select coalesce(jsonb_agg(jsonb_build_object(
+        'card_key',a.card_key,'title',a.action_title,'chp_code',a.chp_code,
+        'role',a.owner_label,'cash_cost',a.cash_cost,'site_type',a.site_type
+      ) order by a.chp_code,a.action_no),'[]'::jsonb)
+      from bcp_private.action_master a
+    ),
+    'members',(
+      select coalesce(jsonb_agg(jsonb_build_object(
+        'id',m.id,'display_name',m.display_name,'role_key',m.role_key,'is_bot',m.is_bot
+      ) order by m.joined_at),'[]'::jsonb)
+      from public.bcp_web_members m where m.room_id=p_room_id
+    ),
+    'replay',(
+      select coalesce(jsonb_agg(jsonb_build_object(
+        'id',e.id,'round_no',e.round_no,'event_type',e.event_type,
+        'actor_member_id',e.actor_member_id,'payload',e.payload,'created_at',e.created_at
+      ) order by e.created_at),'[]'::jsonb)
+      from public.bcp_web_events e where e.room_id=p_room_id
+    )
+  );
+end $function$;
+DROP FUNCTION IF EXISTS public.bcp_web_record_basic_plan_v2(uuid,text,smallint,smallint,text,text,text,boolean);
+DROP TABLE IF EXISTS bcp_private.web_basic_plan_records_v2;
 DROP FUNCTION IF EXISTS public.bcp_web_play_macro_v2(uuid,text,text,text,text[]);
 DROP FUNCTION IF EXISTS public.bcp_web_rules_version();
 DROP TABLE IF EXISTS bcp_private.web_macro_map_v2;
