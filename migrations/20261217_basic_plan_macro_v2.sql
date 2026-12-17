@@ -750,7 +750,7 @@ begin
   if v_room.paused_at is not null then raise exception 'GAME_PAUSED'; end if;
 
   v_site:=bcp_private.web_role_site(v_member.role_key);
-  if v_member.role_key <> 'CMD' and v_site is distinct from p_site then raise exception 'SITE_ROLE_REQUIRED'; end if;
+  if v_member.role_key not in ('CMC','CMD') and v_site is distinct from p_site then raise exception 'SITE_ROLE_REQUIRED'; end if;
   if p_site not in ('HO','PPD','NKL')
      or p_level is null or p_level not between 1 and 3
      or p_chp_code !~ '^CHP-([1-9]|1[0-4])$' then
@@ -1645,7 +1645,7 @@ begin
     v_member.id,jsonb_build_object('role_key',v_member.role_key)
   );
   -- Room row is locked above: concurrent Ready requests serialize here.
-  -- The seventh Ready now advances on the SERVER in the same transaction.
+  -- The fifth Ready advances on the SERVER in the same transaction.
   select count(*) filter(where role_key is not null),
          count(*) filter(where role_key is not null and ready_to_lock)
     into v_role_count,v_ready_count
