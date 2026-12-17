@@ -1,6 +1,8 @@
 const { test, expect } = require('@playwright/test');
 
 test.beforeEach(async ({ page }) => {
+  page.on('console',msg=>{if(msg.type()==='error')console.log('BROWSER_CONSOLE_ERROR',msg.text());});
+  page.on('pageerror',e=>console.log('BROWSER_PAGEERROR',e.message));
   await page.route('**/fonts.googleapis.com/**', route => route.abort());
   await page.route('**/fonts.gstatic.com/**', route => route.abort());
   await page.route(/https:\/\/esm\.sh\/@supabase\/supabase-js@2.*/, route =>
@@ -61,6 +63,12 @@ test.beforeEach(async ({ page }) => {
 test('one CMC, one CMD, three CMT; five-player Ready indicator',async({page})=>{
   const errors=[];page.on('pageerror',e=>errors.push(e.message));
   await page.goto('http://127.0.0.1:8765/',{waitUntil:'domcontentloaded'});
+  await page.waitForTimeout(700);
+  console.log('BROWSER_STATE_DIAGNOSTIC',JSON.stringify(await page.evaluate(()=>({
+   body:document.querySelector('#app')?.innerText?.slice(0,650),location:location.href,
+   mockReady:!!globalThis.__mockSupabaseClient,
+   calls:globalThis.__mockCalls?.slice(0,8)
+  }))));
   await expect(page.locator('#readyBtn')).toBeVisible();
   await expect(page.locator('.stat-ready')).toContainText('5');
   await expect(page.locator('.team-panel')).toContainText('CMC');
