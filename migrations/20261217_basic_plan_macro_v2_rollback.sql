@@ -1496,7 +1496,8 @@ begin
   );
 end $function$;
 DROP FUNCTION IF EXISTS public.bcp_web_record_basic_plan_v2(uuid,text,smallint,smallint,text,text,text,boolean);
-DROP TABLE IF EXISTS bcp_private.web_basic_plan_records_v2;
+-- Preserve decision history even after rolling back game code. If there are no records, the table may be removed in a separate reviewed cleanup.
+ALTER TABLE bcp_private.web_basic_plan_records_v2 RENAME TO web_basic_plan_records_v2_rollback_archive;
 DROP FUNCTION IF EXISTS public.bcp_web_play_macro_v2(uuid,text,text,text,text[]);
 DROP FUNCTION IF EXISTS public.bcp_web_rules_version();
 DROP TABLE IF EXISTS bcp_private.web_macro_map_v2;
