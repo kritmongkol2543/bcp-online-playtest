@@ -722,7 +722,7 @@ function game(){
     const group=el.closest('[data-macro-group]');
     const chosen=$$('[data-macro-child]:checked',group).map(x=>cardByKey(x.dataset.macroChild)).filter(Boolean);
     const total=chosen.reduce((n,c)=>n+Number(c.cash_cost||0),0);
-    const label=$$('[data-macro-total]',group),button=$$('[data-macro-apply]',group);
+    const label=$('[data-macro-total]',group),button=$('[data-macro-apply]',group);
     if(label)label.textContent='เลือก '+chosen.length+' รายการ · ฿'+money(total);
     if(button)button.disabled=!chosen.length||!!state.room.paused_at;
   });
