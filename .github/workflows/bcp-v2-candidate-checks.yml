@@ -23,6 +23,11 @@ jobs:
         run: |
           set -eu
           grep -q "CMD:'CMD · CENTRAL'" app.js
+          grep -q "CMC:'CMC · CENTRAL'" app.js
+          ! grep -q "CMC_HO:'CMC" app.js
+          grep -q "assigned.size===5" app.js
+          grep -q "if v_roles<>5" migrations/20261217_basic_plan_macro_v2.sql
+          grep -q "TEST_SINGLE_GLOBAL_CMC" tests/bcp_v2_transactional_regression.sql
           grep -q "bcp_web_play_macro_v2" app.js
           grep -q "bcp_web_record_basic_plan_v2" app.js
           grep -q "basicPlanPanel" app.js
