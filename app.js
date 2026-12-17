@@ -10,8 +10,8 @@ const $$ = (s,root=document)=>[...root.querySelectorAll(s)];
 const esc = (v='')=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const money = n => new Intl.NumberFormat('th-TH').format(Number(n||0));
 const ROLE_LABEL = {
-  CMC:'CMC',
-  CMD_HO:'CMD · HO', CMD_PPD:'CMD · PPD', CMD_NKL:'CMD · NKL',
+  CMC_HO:'CMC · HO', CMC_PPD:'CMC · PPD', CMC_NKL:'CMC · NKL',
+  CMD:'CMD · CENTRAL',
   CMT_HO:'CMT/LRTs · HO', CMT_PPD:'CMT/LRTs · PPD', CMT_NKL:'CMT/LRTs · NKL'
 };
 const ROLES = Object.keys(ROLE_LABEL);
@@ -32,9 +32,14 @@ const CHP_CATALOG = Object.freeze({
   'CHP-14':{short:"Reputation Crisis",full:"ความเสียหายด้านชื่อเสียงภาพลักษณ์องค์กร"}
 });
 function chpMeta(code){return CHP_CATALOG[code]||{short:code,full:code};}
-const STORE='bcp_online_playtest_session_v1';
+const STORE='bcp_online_playtest_session_v2';
+const RULES_VERSION='basic-plan-macro-v2';
+const expandedMacros=new Set();
+const checkedMacroChildren=new Set();
+let macroScope='';
 
-let session = JSON.parse(localStorage.getItem(STORE)||'null');
+let session = null;
+try { session=JSON.parse(localStorage.getItem(STORE)||'null'); } catch { try{localStorage.removeItem(STORE);}catch{} }
 let state = null;
 let channel = null;
 let clockTimer = null;
@@ -54,7 +59,7 @@ let queuedRefresh=false;
 let queuedFirstRefresh=false;
 let realtimeDebounceTimer=null;
 
-function saveSession(v){ session=v; v?localStorage.setItem(STORE,JSON.stringify(v)):localStorage.removeItem(STORE); }
+function saveSession(v){ session=v; try{v?localStorage.setItem(STORE,JSON.stringify(v)):localStorage.removeItem(STORE);}catch{} }
 function requestStarted(){
   pendingRequests++;
   document.body.classList.add('network-busy');
@@ -97,11 +102,10 @@ function chpSort(a,b){ return Number(String(a).replace(/\D/g,''))-Number(String(
 function ownedChps(){ return [...new Set((state?.hand||[]).map(c=>c.chp_code))].sort(chpSort); }
 function validTargetSites(card,role=state?.me?.role_key){
   if(!card||!role)return [];
-  if(role!=='CMC'){
-    const site=roleSite(role);
-    return site?[site]:[];
-  }
-  return cardSiteType(card)==='HO'?['HO']:['PPD','NKL'];
+  const targets=cardSiteType(card)==='HO'?['HO']:cardSiteType(card)==='Factory'?['PPD','NKL']:[];
+  if(role==='CMD')return targets;
+  const site=roleSite(role);
+  return site&&targets.includes(site)?[site]:[];
 }
 function adminToken(){ return session?.adminToken||session?.token; }
 function hasAdminControl(){ return !!(state?.me?.is_admin||session?.adminToken); }
@@ -138,6 +142,11 @@ function errText(e){
     .replace('ROLE_CONFIRMATION_LOBBY_ONLY','การยืนยัน Role ทำได้เฉพาะก่อนเริ่มเกม')
     .replace('ACTIVE_ROLE_REQUIRED','ต้องยืนยันและได้รับ Role ก่อนเปิดคู่มือ CHP')
     .replace('ROLE_ALREADY_ACCEPTED','Role นี้มีผู้ยืนยันรับหน้าที่แล้ว')
+    .replace('V2_BACKEND_NOT_READY','ระบบ V2 ยังไม่เปิดใช้งานกับฐานข้อมูลนี้')
+    .replace('INVALID_MACRO_SELECTION','เลือกรายการย่อยที่อยู่ใน Macro เดียวกัน โดยไม่เลือกรายการซ้ำ')
+    .replace('CARD_CHP_MISMATCH','Action ไม่ตรงกับ CHP ของ Deck')
+    .replace('WRONG_SITE','Role นี้รับผิดชอบคนละ Site')
+    .replace('CARD_NOT_OWNED_BY_ROLE','Action นี้ไม่อยู่ในขอบเขต Role ของคุณ')
     .replace('GAME_PAUSED','เกมถูก Pause อยู่');
 }
 async function rpc(name,args={}){
@@ -176,7 +185,7 @@ function shell(html,extra=''){ renderedGameKey=null; $('#app').innerHTML='<div c
 function landing(){
   document.getElementById('roleInviteOverlay')?.remove();
   stopRealtime(); state=null;
-  shell('<main class="landing"><section class="hero panel"><div class="learning-band"><span></span>TCCC LEARNING LAB · TEAM CRISIS SIMULATION</div><span class="eyebrow">BUSINESS CONTINUITY / ONLINE PLAYTEST</span><h1>ตัดสินใจ<br>เมื่อข้อมูลไม่ครบ</h1><p>เกมจำลองการรับมือวิกฤตสำหรับ 7 บทบาท แต่ละคนมีข้อมูลและการ์ดเฉพาะตัว ก่อนร่วมกันตัดสินใจบน Shared Timeline</p><div class="hero-grid"><div><small>01</small><b>7 Roles</b><span>CMC · CMD ×3 · CMT/LRTs ×3</span></div><div><small>02</small><b>4 Rounds</b><span>Scenario → Decision → Twist → Lock</span></div><div><small>03</small><b>Realtime</b><span>Private CHP Decks → Shared Timeline</span></div></div></section><section class="panel join-panel"><div class="join-kicker">ENTER SIMULATION</div><div class="tabs"><button id="tabJoin" class="tab active">Join Room</button><button id="tabCreate" class="tab">Create Room</button></div><div id="joinForm"><label>ชื่อผู้เล่น<input id="playerName" maxlength="60" placeholder="ชื่อที่ใช้ในเกม"></label><label>Room Code<input id="roomCode" maxlength="6" class="code-input" placeholder="ABC123"></label><button id="joinBtn" class="btn primary">JOIN ROOM</button></div><div id="createForm" hidden><label>ชื่อผู้ดูแลห้อง<input id="adminName" maxlength="60" placeholder="ชื่อที่ใช้ดูแลห้อง"></label><label>ชื่อห้อง<input id="roomTitle" maxlength="100" value="BCP Online Playtest"></label><button id="createBtn" class="btn primary">CREATE ROOM</button></div>'+(session?'<button id="resumeBtn" class="btn ghost full">RESUME SESSION</button>':'')+'</section></main>');
+  shell('<main class="landing"><section class="hero panel"><div class="learning-band"><span></span>TCCC LEARNING LAB · TEAM CRISIS SIMULATION</div><span class="eyebrow">BUSINESS CONTINUITY / ONLINE PLAYTEST</span><h1>ตัดสินใจ<br>เมื่อข้อมูลไม่ครบ</h1><p>เกมจำลองการรับมือวิกฤตสำหรับ 7 บทบาท แต่ละคนมีข้อมูลและการ์ดเฉพาะตัว ก่อนร่วมกันตัดสินใจบน Shared Timeline</p><div class="hero-grid"><div><small>01</small><b>7 Roles</b><span>CMD กลาง ×1 · CMC ×3 · CMT/LRTs ×3</span></div><div><small>02</small><b>4 Rounds</b><span>Scenario → Decision → Twist → Lock</span></div><div><small>03</small><b>Realtime</b><span>Private CHP Decks → Shared Timeline</span></div></div></section><section class="panel join-panel"><div class="join-kicker">ENTER SIMULATION</div><div class="tabs"><button id="tabJoin" class="tab active">Join Room</button><button id="tabCreate" class="tab">Create Room</button></div><div id="joinForm"><label>ชื่อผู้เล่น<input id="playerName" maxlength="60" placeholder="ชื่อที่ใช้ในเกม"></label><label>Room Code<input id="roomCode" maxlength="6" class="code-input" placeholder="ABC123"></label><button id="joinBtn" class="btn primary">JOIN ROOM</button></div><div id="createForm" hidden><label>ชื่อผู้ดูแลห้อง<input id="adminName" maxlength="60" placeholder="ชื่อที่ใช้ดูแลห้อง"></label><label>ชื่อห้อง<input id="roomTitle" maxlength="100" value="BCP Online Playtest"></label><button id="createBtn" class="btn primary">CREATE ROOM</button></div>'+(session?'<button id="resumeBtn" class="btn ghost full">RESUME SESSION</button>':'')+'</section></main>');
   $('#tabJoin').onclick=()=>{ $('#joinForm').hidden=false; $('#createForm').hidden=true; $('#tabJoin').classList.add('active'); $('#tabCreate').classList.remove('active'); };
   $('#tabCreate').onclick=()=>{ $('#joinForm').hidden=true; $('#createForm').hidden=false; $('#tabCreate').classList.add('active'); $('#tabJoin').classList.remove('active'); };
   $('#roomCode').oninput=e=>e.target.value=e.target.value.toUpperCase().replace(/[^A-Z0-9]/g,'');
@@ -189,6 +198,7 @@ async function createRoom(btn){
   if(!name)return toast('กรอกชื่อ Admin','error');
   return withButtonBusy(btn,'กำลังสร้างห้อง…',async()=>{
     try{
+      await requireV2Backend();
       const d=await rpc('bcp_web_create_room',{p_title:title,p_display_name:name});
       saveSession({roomId:d.room.id,token:d.session_token});
       await refresh(true);
@@ -200,6 +210,7 @@ async function joinRoom(btn){
   if(!name||code.length!==6)return toast('กรอกชื่อและ Room Code 6 ตัว','error');
   return withButtonBusy(btn,'กำลังเข้าห้อง…',async()=>{
     try{
+      await requireV2Backend();
       const d=await rpc('bcp_web_join_room',{p_code:code,p_display_name:name});
       saveSession({roomId:d.room.id,token:d.session_token});
       await refresh(true);
@@ -207,6 +218,11 @@ async function joinRoom(btn){
   });
 }
 
+async function requireV2Backend(){
+  let version;
+  try{version=await rpc('bcp_web_rules_version');}catch(e){throw new Error('V2_BACKEND_NOT_READY');}
+  if(version!==RULES_VERSION)throw new Error('V2_BACKEND_NOT_READY');
+}
 function gameplayFingerprint(data){
   if(!data?.room)return '';
   // Ignore heartbeat-only timestamps and signal revisions: they do not change
@@ -229,6 +245,12 @@ async function refresh(first=false){
       queuedRefresh=true;queuedFirstRefresh=true;
       return; // old session reply must never overwrite the newly selected Role
     }
+    if(nextState?.room?.rules_version!==RULES_VERSION){
+      stopRealtime(); state=null; shell('<main class="page"><section class="panel"><h2>V2 BACKEND NOT READY</h2><p>เวอร์ชันหน้าจอและฐานข้อมูลไม่ตรงกัน กรุณาใช้ระบบเดิมระหว่างรอ Migration</p><button id="versionExit" class="btn primary">กลับหน้าแรก</button></section></main>');
+      $('#versionExit').onclick=()=>{saveSession(null);landing();};return;
+    }
+    const nextMacroScope=[nextState.room.id,nextState.room.current_round,nextState.me.role_key].join('|');
+    if(macroScope!==nextMacroScope){macroScope=nextMacroScope;expandedMacros.clear();checkedMacroChildren.clear();}
     state=nextState;
     if(previousState?.room?.id===state?.room?.id &&
        previousState?.room?.current_round===state?.room?.current_round &&
@@ -331,7 +353,7 @@ function lobby(){
   const offlineAdmin=currentAdmin&&!currentAdmin.online?currentAdmin:null;
   const canClaimAdmin=!state.me.is_admin&&(!currentAdmin||offlineAdmin);
   const extra=(state.me.is_admin?'<button id="closeRoomBtn" class="btn small danger-btn">CLOSE ROOM</button>':canClaimAdmin?'<button id="claimAdminBtn" class="btn small">TAKE ADMIN CONTROL</button>':'')+'<button id="leaveBtn" class="btn small ghost">EXIT</button>';
-  shell('<main class="page"><div class="lobby-grid"><section class="panel"><span class="eyebrow">ROOM CODE</span><div class="room-code">'+esc(state.room.code)+'</div><h2>'+esc(state.room.title)+'</h2><p class="muted">แชร์ Room Code ให้ทีม จากนั้นกำหนด Role ให้ผู้เล่นก่อนเริ่มเกม</p>'+(state.me.is_admin?'<div class="admin-role-note"><b>ADMIN ≠ PLAYER ROLE</b><span>Admin ควบคุมห้องได้ และสามารถรับ Role เพื่อเล่นด้วย หรือเปิด Solo Test เพื่อทดลองครบทั้ง 7 Role บนอุปกรณ์เดียว</span></div><div class="solo-test-box"><div><b>SOLO TEST · 7 VIRTUAL ROLES</b><small>สลับทดสอบแต่ละ Role บนเครื่องเดียว และจบรอบได้จาก Admin Console</small></div><button id="soloBtn" class="btn '+(soloActive?'ghost':'primary')+'">'+(soloActive?'DISABLE SOLO TEST':'ENABLE SOLO TEST')+'</button></div>':'')+'<div class="member-list">'+memberList+'</div></section><section class="panel"><div class="panel-head"><div><h2>ROLE ASSIGNMENT</h2><p>Admin มอบหมาย Role → ผู้เล่นอ่านหน้าที่และกด ACCEPT ROLE → ครบ 7/7 จึงเริ่ม Simulation ได้</p></div><span class="badge">'+assigned.size+'/7</span></div><div class="role-grid">'+roleCards+'</div>'+(state.me.is_admin?'<div class="setup-grid"><label>SCENARIO SET<select id="scenarioSet" class="select"><option value="1">Scenario Set 1</option><option value="2">Scenario Set 2</option><option value="3" selected>ARV-29 v8 · โรคระบาดและ Supply Chain (2572)</option></select></label><label>STARTING CASH<input id="startingCash" class="input" type="number" value="11000000" step="1000"></label><label>ROUND DURATION (MIN)<input id="roundMinutes" class="input" type="number" min="1" max="60" value="15"></label><label>TWIST AT (MIN LEFT)<input id="twistMinutes" class="input" type="number" min="0" max="59" value="6"></label></div><button id="startBtn" class="btn primary full" '+(assigned.size===7?'':'disabled')+'>START SIMULATION</button>':'<div class="waiting-box">รอผู้ดูแลกำหนด Role และเริ่มเกม</div>')+'</section></div></main>',extra);
+  shell('<main class="page"><div class="lobby-grid"><section class="panel"><span class="eyebrow">ROOM CODE</span><div class="room-code">'+esc(state.room.code)+'</div><h2>'+esc(state.room.title)+'</h2><p class="muted">แชร์ Room Code ให้ทีม จากนั้นกำหนด Role ให้ผู้เล่นก่อนเริ่มเกม</p>'+(state.me.is_admin?'<div class="admin-role-note"><b>ADMIN ≠ PLAYER ROLE</b><span>Admin ควบคุมห้องได้ และสามารถรับ Role เพื่อเล่นด้วย หรือเปิด Solo Test เพื่อทดลองครบทั้ง 7 Role บนอุปกรณ์เดียว</span></div><div class="solo-test-box"><div><b>SOLO TEST · 7 VIRTUAL ROLES</b><small>สลับทดสอบแต่ละ Role บนเครื่องเดียว และจบรอบได้จาก Admin Console</small></div><button id="soloBtn" class="btn '+(soloActive?'ghost':'primary')+'">'+(soloActive?'DISABLE SOLO TEST':'ENABLE SOLO TEST')+'</button></div>':'')+'<div class="member-list">'+memberList+'</div></section><section class="panel"><div class="panel-head"><div><h2>ROLE ASSIGNMENT</h2><p>Admin มอบหมาย Role → ผู้เล่นอ่านหน้าที่และกด ACCEPT ROLE → ครบ 7/7 จึงเริ่ม Simulation ได้</p></div><span class="badge">'+assigned.size+'/7</span></div><div class="role-grid">'+roleCards+'</div>'+(state.me.is_admin?'<div class="setup-grid"><label>SCENARIO SET<select id="scenarioSet" class="select"><option value="1">Scenario Set 1</option><option value="2">Scenario Set 2</option><option value="3" selected>ARV-29 v8 · โรคระบาดและ Supply Chain (2572)</option></select></label><label>STARTING CASH<input id="startingCash" class="input" type="number" value="11000000" step="1000"></label><label>ROUND DURATION (MIN)<input id="roundMinutes" class="input" type="number" min="1" max="60" value="15"></label><label>TWIST AT (MIN LEFT)<input id="twistMinutes" class="input" type="number" min="0" max="30" value="6"></label></div><button id="startBtn" class="btn primary full" '+(assigned.size===7?'':'disabled')+'>START SIMULATION</button>':'<div class="waiting-box">รอผู้ดูแลกำหนด Role และเริ่มเกม</div>')+'</section></div></main>',extra);
   $('#leaveBtn').onclick=e=>leave(e.currentTarget);
   if($('#closeRoomBtn')) $('#closeRoomBtn').onclick=e=>closeRoomNow(e.currentTarget);
   if($('#claimAdminBtn')) $('#claimAdminBtn').onclick=e=>claimAdmin(e.currentTarget);
@@ -444,7 +466,7 @@ async function startGame(btn){
       const adminToken=session.adminToken||session.token;
       await rpc('bcp_web_start_game',{p_room_id:state.room.id,p_session_token:adminToken,p_scenario_set:+$('#scenarioSet').value,p_starting_cash:+$('#startingCash').value,p_timer_seconds:mins*60,p_twist_at_remaining:twist*60});
       if(session.soloSessions?.length){
-        const first=session.soloSessions.find(x=>x.role_key==='CMC')||session.soloSessions[0];
+        const first=session.soloSessions.find(x=>x.role_key==='CMD')||session.soloSessions[0];
         session.token=first.session_token;
         saveSession(session);
       }
@@ -472,7 +494,7 @@ function statsHtml(){
 }
 function workflowHtml(){
   const placed=(state.placements||[]).filter(p=>!p.removed_at).length;
-  return '<div class="workflow-guide" aria-label="ขั้นตอนการตัดสินใจ"><span class="flow-stage current"><b>01</b> Situation</span><span class="flow-divider">›</span><span class="flow-stage '+(selectedChp?'current':'')+'"><b>02</b> Select CHP</span><span class="flow-divider">›</span><span class="flow-stage '+(placed?'current':'')+'"><b>03</b> Place Cards <small>'+placed+' ใบ</small></span><span class="flow-divider">›</span><span class="flow-stage">'+(state.me.ready_to_lock?'<span class="flow-check">✓</span>':'<b>04</b>')+' Ready to Lock</span></div>';
+  return '<div class="basic-plan-prompt"><b>Basic Plan first</b><span>ประเมินเหตุและระดับวิกฤต → รายงาน CMD กลาง → เสนอ CMC ตามอำนาจ → ประสานแผนและติดตามผลก่อน Ready</span><small>CMC แยก Site เพื่อให้ข้อมูลและฝึกตัดสินใจ ไม่ใช่การประกาศใช้ BCP ระดับบริษัทโดยอิสระ</small></div><div class="workflow-guide" aria-label="ขั้นตอนการตัดสินใจ"><span class="flow-stage current"><b>01</b> Situation & Basic Plan</span><span class="flow-divider">›</span><span class="flow-stage '+(selectedChp?'current':'')+'"><b>02</b> Assess & select CHP</span><span class="flow-divider">›</span><span class="flow-stage '+(placed?'current':'')+'"><b>03</b> Coordinate response <small>'+placed+' ใบ</small></span><span class="flow-divider">›</span><span class="flow-stage">'+(state.me.ready_to_lock?'<span class="flow-check">✓</span>':'<b>04</b>')+' Ready to Lock</span></div>';
 }
 
 function decksHtml(){
@@ -509,9 +531,9 @@ function handHtml(){
   const deckSwitch='<div class="deck-library-label"><b>SELECT CHP DECK</b><small>สลับ CHP ได้ทันที</small></div><div class="private-deck-grid" role="group" aria-label="CHP Decks ของผู้เล่น">'+chps.map(chp=>{
     const active=selectedChp===chp;
     const label=chpMeta(chp);
-    return '<div class="private-deck-wrapper"><button type="button" class="private-deck-card '+(active?'active':'')+'" data-private-chp="'+esc(chp)+'" aria-pressed="'+active+'" title="'+esc(chp+' — '+label.full)+'" aria-label="'+esc(chp+' '+label.short+' — '+label.full)+'"><span class="deck-emblem" aria-hidden="true">◈</span><b>'+esc(chp)+'</b><span class="deck-name">'+esc(label.short)+'</span><span class="deck-action-count">'+hand.filter(c=>c.chp_code===chp).length+' Actions</span></button><button type="button" class="deck-info-btn" data-chp-info="'+esc(chp)+'" aria-label="Guide '+esc(chp)+'">ⓘ</button></div>';
+    return '<div class="private-deck-wrapper"><button type="button" class="private-deck-card '+(active?'active':'')+'" data-private-chp="'+esc(chp)+'" aria-pressed="'+active+'" title="'+esc(chp+' — '+label.full)+'" aria-label="'+esc(chp+' '+label.short+' — '+label.full)+'"><span class="deck-emblem" aria-hidden="true">◈</span><b>'+esc(chp)+'</b><span class="deck-name">'+esc(label.short)+'</span><span class="deck-action-count">'+new Set(hand.filter(c=>c.chp_code===chp).map(c=>c.macro_id||c.card_key)).size+' Macro</span></button><button type="button" class="deck-info-btn" data-chp-info="'+esc(chp)+'" aria-label="Guide '+esc(chp)+'">ⓘ</button></div>';
   }).join('')+'</div>';
-  const header='<div class="section-heading"><div class="section-heading-label"><span class="section-step">02</span><div><span class="eyebrow">PRIVATE ACTION LIBRARY</span><h2>My CHP Decks</h2><p>'+esc(ROLE_LABEL[role])+' · '+hand.length+' การ์ดใน Role นี้</p></div></div><span class="badge privacy-badge">PRIVATE</span></div>';
+  const header='<div class="section-heading"><div class="section-heading-label"><span class="section-step">02</span><div><span class="eyebrow">PRIVATE ACTION LIBRARY</span><h2>My CHP Decks</h2><p>'+esc(ROLE_LABEL[role])+' · '+new Set(hand.map(c=>c.macro_id||c.card_key)).size+' Macro ใน Role นี้</p></div></div><span class="badge privacy-badge">PRIVATE</span></div>';
   if(!selectedChp){
     return '<section class="panel hand private-decks" id="privateDeck">'+header+deckSwitch+'<div class="hand-empty-state compact"><span>STEP 02</span><b>เลือก CHP Deck เพื่อเปิด Action Cards</b><small>เลือก Deck ด้านบนเพื่อดู Action Cards</small></div></section>';
   }
@@ -528,17 +550,29 @@ function handHtml(){
     return '<article class="action-card '+(fullyUsed?'used':'')+(paused?' paused':'')+(selectedCard===card.card_key?' selected':'')+'" draggable="'+(!fullyUsed&&!paused)+'" data-card="'+esc(card.card_key)+'"><div class="card-top"><span>'+esc(card.chp_code)+'</span><strong>฿'+money(card.cash_cost)+'</strong></div><h3>'+esc(card.title)+'</h3><p>'+esc(card.detail).replace(/\n/g,'<br>')+'</p><footer><span>'+esc(card.role)+'</span><div class="card-actions">'+placementNote+(fullyUsed?'<span class="used-label">USED</span>':'<button class="card-place-btn" data-quick-place="'+esc(card.card_key)+'" '+(paused?'disabled':'')+'>'+actionLabel+'</button>')+'</div></footer></article>';
   };
 
+  const macroGrid=list=>{
+    const groups=new Map();
+    for(const c of list){const key=c.macro_id||c.card_key;if(!groups.has(key))groups.set(key,[]);groups.get(key).push(c);}
+    return [...groups.entries()].map(([id,children])=>{
+      const ordered=children.slice().sort((a,b)=>Number(a.action_no)-Number(b.action_no));
+      const available=ordered.filter(c=>availableSitesForCard(c).length>0);
+      const selected=ordered.filter(c=>checkedMacroChildren.has(c.card_key)&&availableSitesForCard(c).length>0);
+      const displayTitle=ordered[0].macro_title||ordered[0].title;
+      const total=selected.reduce((sum,c)=>sum+Number(c.cash_cost||0),0);
+      return '<details class="macro-group" data-macro-group="'+esc(id)+'" '+(expandedMacros.has(id)?'open':'')+'><summary><span class="macro-meta">'+esc(id)+' · '+esc(ordered[0].chp_code)+'</span><strong>'+esc(displayTitle)+'</strong><small>'+ordered.length+' ขั้นตอน · '+available.length+' ยังเลือกได้</small></summary><div class="macro-detail"><p>เลือกเฉพาะขั้นตอนที่จำเป็นกับสถานการณ์จริง ตรวจลำดับและค่าใช้จ่ายก่อนส่ง การเลือก Macro ไม่ได้ให้เครดิตขั้นตอนที่ไม่ได้เลือก</p><div class="macro-child-grid">'+ordered.map(c=>'<div class="macro-child"><label class="macro-check"><input type="checkbox" data-macro-child="'+esc(c.card_key)+'" '+(checkedMacroChildren.has(c.card_key)&&availableSitesForCard(c).length?'checked':'')+' '+(paused||!availableSitesForCard(c).length?'disabled':'')+'><span>เลือกขั้นตอน '+esc(c.action_no??'')+'</span></label>'+cardHtml(c)+'</div>').join('')+'</div><div class="macro-submit"><span data-macro-total="'+esc(id)+'">เลือก '+selected.length+' รายการ · ฿'+money(total)+'</span><button type="button" class="btn primary small" data-macro-apply="'+esc(id)+'" '+(paused||!selected.length?'disabled':'')+'>ดำเนินการตามที่เลือก</button></div></div></details>';
+    }).join('');
+  };
   let body='';
-  if(role==='CMC'){
+  if(role==='CMD'){
     const ho=cards.filter(c=>cardSiteType(c)==='HO');
     const fac=cards.filter(c=>cardSiteType(c)==='Factory');
-    body=(ho.length?'<div class="private-card-section"><div class="private-card-section-title">HO CARDS</div><div class="hand-grid">'+ho.map(cardHtml).join('')+'</div></div>':'')+
-         (fac.length?'<div class="private-card-section"><div class="private-card-section-title">FACTORY CARDS · PPD / NKL</div><div class="hand-grid">'+fac.map(cardHtml).join('')+'</div></div>':'');
+    body=(ho.length?'<div class="private-card-section"><div class="private-card-section-title">HO CARDS</div><div class="hand-grid">'+macroGrid(ho)+'</div></div>':'')+
+         (fac.length?'<div class="private-card-section"><div class="private-card-section-title">FACTORY CARDS · PPD / NKL</div><div class="hand-grid">'+macroGrid(fac)+'</div></div>':'');
   }else{
-    body='<div class="hand-grid">'+cards.map(cardHtml).join('')+'</div>';
+    body='<div class="hand-grid">'+macroGrid(cards)+'</div>';
   }
 
-  return '<section class="panel hand private-decks cards-reveal" id="privateDeck">'+header+deckSwitch+'<div class="deck-detail"><div class="deck-detail-head"><div><span class="eyebrow">ACTIVE DECK</span><h3>'+esc(selectedChp)+' · '+esc(chpMeta(selectedChp).short)+'</h3><p class="chp-official-name">'+esc(chpMeta(selectedChp).full)+'</p><p>ลากการ์ดไปยัง Shared Timeline หรือกด PLACE CARD</p></div><span class="deck-active-indicator">ACTIVE</span></div>'+body+'</div></section>';
+  return '<section class="panel hand private-decks cards-reveal" id="privateDeck">'+header+deckSwitch+'<div class="deck-detail"><div class="deck-detail-head"><div><span class="eyebrow">ACTIVE DECK</span><h3>'+esc(selectedChp)+' · '+esc(chpMeta(selectedChp).short)+'</h3><p class="chp-official-name">'+esc(chpMeta(selectedChp).full)+'</p><p>เลือก Macro Action และเลือกเฉพาะขั้นตอนย่อยที่จำเป็น</p></div><span class="deck-active-indicator">ACTIVE</span></div>'+body+'</div></section>';
 }
 
 function teamHtml(){
@@ -649,7 +683,18 @@ function game(){
     c.ondragend=finishActionDrag;
   });
 
-  $$('[data-quick-place]').forEach(b=>b.onclick=e=>{
+  $('[data-macro-group]').forEach(el=>el.ontoggle=()=>{el.open?expandedMacros.add(el.dataset.macroGroup):expandedMacros.delete(el.dataset.macroGroup);});
+  $('[data-macro-child]').forEach(el=>el.onchange=()=>{
+    if(el.checked)checkedMacroChildren.add(el.dataset.macroChild);else checkedMacroChildren.delete(el.dataset.macroChild);
+    const group=el.closest('[data-macro-group]');
+    const chosen=$('[data-macro-child]:checked',group).map(x=>cardByKey(x.dataset.macroChild)).filter(Boolean);
+    const total=chosen.reduce((n,c)=>n+Number(c.cash_cost||0),0);
+    const label=$('[data-macro-total]',group),button=$('[data-macro-apply]',group);
+    if(label)label.textContent='เลือก '+chosen.length+' รายการ · ฿'+money(total);
+    if(button)button.disabled=!chosen.length||!!state.room.paused_at;
+  });
+  $('[data-macro-apply]').forEach(btn=>btn.onclick=()=>applyMacro(btn));
+  $('[data-quick-place]').forEach(b=>b.onclick=e=>{
     e.stopPropagation();
     quickPlaceCard(b.dataset.quickPlace,e.currentTarget);
   });
@@ -729,7 +774,7 @@ function quickPlaceCard(cardKey,btn,x=null,y=null){
   openSitePicker(cardKey,sites,btn,x,y);
 }
 
-function openSitePicker(cardKey,sites,anchor,x=null,y=null){
+function openSitePicker(cardKey,sites,anchor,x=null,y=null,onSite=null){
   document.querySelector('.site-choice-menu')?.remove();
   const menu=document.createElement('div');
   menu.className='site-choice-menu';
@@ -749,13 +794,36 @@ function openSitePicker(cardKey,sites,anchor,x=null,y=null){
   $$('[data-site-choice]',menu).forEach(b=>b.onclick=()=>{
     const site=b.dataset.siteChoice;
     close();
-    placeCard(cardKey,site,anchor);
+    if(onSite)onSite(site);else placeCard(cardKey,site,anchor);
   });
   setTimeout(()=>document.addEventListener('pointerdown',function away(e){
     if(!menu.contains(e.target)){close();document.removeEventListener('pointerdown',away);}
   }),0);
 }
 
+async function applyMacro(btn){
+  if(!state||state.room.paused_at)return;
+  const scope=macroScope,group=btn.closest('[data-macro-group]'),id=btn.dataset.macroApply;
+  const chosen=$('[data-macro-child]:checked',group).map(x=>cardByKey(x.dataset.macroChild)).filter(Boolean);
+  if(!chosen.length)return;
+  if(chosen.some(c=>c.macro_id!==id))return toast('กรุณาเลือกขั้นตอนใน Macro เดียวกัน','error');
+  const sites=availableSitesForCard(chosen[0]).filter(site=>chosen.every(c=>availableSitesForCard(c).includes(site)));
+  if(!sites.length)return toast('ขั้นตอนที่เลือกไม่มี Site ที่ใช้ได้ร่วมกัน','error');
+  const total=chosen.reduce((sum,c)=>sum+Number(c.cash_cost||0),0);
+  const apply=site=>{
+    if(scope!==macroScope||!state||state.room.paused_at)return toast('รอบหรือ Role เปลี่ยนแล้ว กรุณาเลือกใหม่','warning');
+    if(!confirm('ดำเนินการ '+chosen.length+' ขั้นตอนที่ '+site+' ตามลำดับที่แสดง?\nCash ที่กันไว้ ฿'+money(total)))return;
+    return withButtonBusy(btn,'กำลังส่ง…',async()=>{
+      try{
+        await rpc('bcp_web_play_macro_v2',{p_room_id:state.room.id,p_session_token:session.token,p_site:site,p_macro_id:id,p_card_keys:chosen.map(c=>c.card_key)});
+        chosen.forEach(c=>checkedMacroChildren.delete(c.card_key));
+        await refresh();
+        toast('วาง Action ที่เลือกแล้ว · กัน Cash ตามขั้นตอนจริง','success');
+      }catch(e){toast(errText(e),'error');}
+    });
+  };
+  if(sites.length===1)apply(sites[0]);else openSitePicker(null,sites,btn,null,null,apply);
+}
 async function placeCard(cardKey,site,btn){
   if(!cardKey||!site)return;
   const zone=document.querySelector('[data-site-drop="'+CSS.escape(site)+'"]');
