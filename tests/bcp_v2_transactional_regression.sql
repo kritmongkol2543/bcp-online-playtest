@@ -93,20 +93,30 @@ BEGIN
     PERFORM public.bcp_web_record_basic_plan_v2(v_room,v_cmd,v_round::smallint,3::smallint,'QA updated','QA update response','QA new facts',true);
     PERFORM public.bcp_web_set_ready(v_room,v_cmd,true);
    END IF;
+   -- Execute contiguous macro segments only. A later re-entry to the same
+   -- macro remains separate, preserving interleaved source action order.
    FOR v_action IN
-    SELECT s.*,a.allowed_roles,a.owner_label FROM bcp_private.scenario_actions s
-    JOIN bcp_private.action_master a USING(card_key)
-    WHERE s.scenario_set=v_set AND s.round_no=v_round
-    ORDER BY s.site,s.chp_code,CASE WHEN s.source='Base' THEN 0 ELSE 1 END,s.seq,s.action_no
+    WITH mapped AS (
+      SELECT s.*,m.macro_id,CASE WHEN a.owner_label='CMC' AND 'CMC'=ANY(a.allowed_roles) THEN 'CMC_'||s.site
+      WHEN 'CMD'=ANY(a.allowed_roles) THEN 'CMD'
+      WHEN 'CMC'=ANY(a.allowed_roles) THEN 'CMC_'||s.site
+      WHEN 'CMT'=ANY(a.allowed_roles) OR 'LRTs'=ANY(a.allowed_roles) THEN 'CMT_'||s.site ELSE NULL END role_key,
+      CASE WHEN s.source='Base' THEN 0 ELSE 1 END phase_no
+      FROM bcp_private.scenario_actions s JOIN bcp_private.action_master a USING(card_key)
+      JOIN bcp_private.web_macro_map_v2 m USING(card_key)
+      WHERE s.scenario_set=v_set AND s.round_no=v_round
+    ), ordered AS (
+      SELECT *, row_number() OVER (ORDER BY site,chp_code,phase_no,seq,action_no) ord,
+      row_number() OVER (PARTITION BY site,chp_code,source,macro_id,role_key ORDER BY phase_no,seq,action_no) grp_ord
+      FROM mapped
+    )
+    SELECT site, chp_code, source, macro_id, role_key, array_agg(card_key ORDER BY ord) card_keys, min(ord) first_ord
+    FROM ordered GROUP BY site,chp_code,source,macro_id,role_key,(ord-grp_ord) ORDER BY first_ord
    LOOP
-    v_role:=CASE WHEN v_action.owner_label='CMC' AND 'CMC'=ANY(v_action.allowed_roles) THEN 'CMC_'||v_action.site
-      WHEN 'CMD'=ANY(v_action.allowed_roles) THEN 'CMD'
-      WHEN 'CMC'=ANY(v_action.allowed_roles) THEN 'CMC_'||v_action.site
-      WHEN 'CMT'=ANY(v_action.allowed_roles) OR 'LRTs'=ANY(v_action.allowed_roles) THEN 'CMT_'||v_action.site
-      ELSE NULL END;
-    IF v_role IS NULL THEN RAISE EXCEPTION 'TEST_NO_ROLE_FOR_CARD %',v_action.card_key; END IF;
-    SELECT s->>'session_token' INTO v_token FROM jsonb_array_elements(v_solo->'sessions') s WHERE s->>'role_key'=v_role;
-    PERFORM public.bcp_web_play_action_direct(v_room,v_token,v_action.site,v_action.card_key);
+    IF v_action.role_key IS NULL THEN RAISE EXCEPTION 'TEST_NO_ROLE_FOR_MACRO %',v_action.macro_id; END IF;
+    SELECT s->>'session_token' INTO v_token FROM jsonb_array_elements(v_solo->'sessions') s WHERE s->>'role_key'=v_action.role_key;
+    v_result:=public.bcp_web_play_macro_v2(v_room,v_token,v_action.site,v_action.macro_id,v_action.card_keys);
+    IF (v_result->>'count')::int<>cardinality(v_action.card_keys) THEN RAISE EXCEPTION 'TEST_BATCH_COVERAGE'; END IF;
    END LOOP;
    SELECT coalesce(sum(cash_cost),0) INTO v_expected FROM bcp_private.scenario_actions WHERE scenario_set=v_set AND round_no=v_round;
    IF bcp_private.web_reserved_cash(v_room,v_round::smallint)<>v_expected THEN RAISE EXCEPTION 'TEST_ROUND_CASH S% R%',v_set,v_round; END IF;
