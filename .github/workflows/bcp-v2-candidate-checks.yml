@@ -1,0 +1,30 @@
+name: BCP V2 candidate checks
+on:
+  push:
+    branches: ['bcp/basic-plan-macro-v2']
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  static:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: JavaScript module syntax
+        run: |
+          set -eu
+          for f in $(find . -maxdepth 2 -name '*.js' -not -path './.git/*'); do
+            cp "$f" /tmp/bcp-check.mjs
+            node --check /tmp/bcp-check.mjs
+          done
+      - name: Candidate contract smoke checks
+        run: |
+          set -eu
+          grep -q "CMD:'CMD · CENTRAL'" app.js
+          grep -q "bcp_web_play_macro_v2" app.js
+          grep -q "bcp_web_record_basic_plan_v2" app.js
+          grep -q "basicPlanPanel" app.js
+          grep -q "BCP_V2_ACTIVE_ROOMS_BLOCK_MIGRATION" migrations/20261217_basic_plan_macro_v2.sql
+          grep -q "TEST_BATCH_COVERAGE" tests/bcp_v2_transactional_regression.sql
