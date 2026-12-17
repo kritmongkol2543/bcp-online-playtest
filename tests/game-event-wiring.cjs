@@ -8,8 +8,8 @@ const start = source.indexOf('function game(){');
 const end = source.indexOf('function availableSitesForCard(', start);
 assert.ok(start >= 0 && end > start, 'game() source must exist');
 const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
-const appVersion=/app\\.js\\?v=([a-zA-Z0-9.]+)/.exec(html)?.[1];
-const cssVersion=/styles\\.css\\?v=([a-zA-Z0-9.]+)/.exec(html)?.[1];
+const appVersion=/app\.js\?v=([a-zA-Z0-9.]+)/.exec(html)?.[1];
+const cssVersion=/styles\.css\?v=([a-zA-Z0-9.]+)/.exec(html)?.[1];
 assert.ok(appVersion && cssVersion && appVersion===cssVersion && appVersion!=='20261109.1',
   'HTML must invalidate stale gameplay JavaScript with synchronized CSS/JS asset versions');
 assert.ok(source.includes('<option value="3" selected>ARV-29 v8'), 'ARV-29 must be default scenario preset');
