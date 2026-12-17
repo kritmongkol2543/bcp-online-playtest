@@ -494,7 +494,7 @@ function statsHtml(){
   const available=Number(state.room.cash_available??state.room.cash_remaining);
   const reserved=Number(state.room.cash_reserved??0);
   const committed=Number(state.room.cash_committed??state.room.cash_remaining);
-  return '<div class="game-dashboard"><div class="dashboard-summary"><div class="dashboard-name"><span class="eyebrow">SIMULATION LIVE ROUND</span><h1>Round '+round+' <span>/ 4</span></h1><p>ROOM · '+esc(state.room.code)+'</p></div><div class="round-track" aria-label="Round '+round+' of 4">'+[1,2,3,4].map(n=>'<span class="round-node '+(n<round?'complete':n===round?'current':'')+'"></span>').join('')+'</div></div><div class="stats"><div class="stat-timer"><small><span class="metric-symbol">◷</span> TIME REMAINING</small><b id="clock">--:--</b></div><div class="stat-cash"><small>CASH AVAILABLE</small><b>฿'+money(available)+'</b><div class="cash-ledger"><span class="cash-reserved" title="กันวงเงินไว้สำหรับการ์ดที่วาง ยังไม่หักเงินจริง">RESERVED ฿'+money(reserved)+'</span><span class="cash-committed" title="เงินคงเหลือหลังจบรอบที่คิดคะแนนแล้ว">COMMITTED ฿'+money(committed)+'</span></div></div><div><small>BUSINESS CONTINUITY</small><b>'+Number(state.room.business_continuity)+'</b></div><div class="stat-ready"><small>TEAM READY</small><b>'+ready+'<span> / 7</span></b><div class="ready-meter"><i style="width:'+(ready/5*100)+'%"></i></div></div></div></div>';
+  return '<div class="game-dashboard"><div class="dashboard-summary"><div class="dashboard-name"><span class="eyebrow">SIMULATION LIVE ROUND</span><h1>Round '+round+' <span>/ 4</span></h1><p>ROOM · '+esc(state.room.code)+'</p></div><div class="round-track" aria-label="Round '+round+' of 4">'+[1,2,3,4].map(n=>'<span class="round-node '+(n<round?'complete':n===round?'current':'')+'"></span>').join('')+'</div></div><div class="stats"><div class="stat-timer"><small><span class="metric-symbol">◷</span> TIME REMAINING</small><b id="clock">--:--</b></div><div class="stat-cash"><small>CASH AVAILABLE</small><b>฿'+money(available)+'</b><div class="cash-ledger"><span class="cash-reserved" title="กันวงเงินไว้สำหรับการ์ดที่วาง ยังไม่หักเงินจริง">RESERVED ฿'+money(reserved)+'</span><span class="cash-committed" title="เงินคงเหลือหลังจบรอบที่คิดคะแนนแล้ว">COMMITTED ฿'+money(committed)+'</span></div></div><div><small>BUSINESS CONTINUITY</small><b>'+Number(state.room.business_continuity)+'</b></div><div class="stat-ready"><small>TEAM READY</small><b>'+ready+'<span> / 5</span></b><div class="ready-meter"><i style="width:'+(ready/5*100)+'%"></i></div></div></div></div>';
 }
 function basicPlanRecordCards(records){
   if(!records.length)return '<p class="muted">ยังไม่มีข้อมูลที่ส่งจาก Role ที่คุณสามารถดูได้</p>';
@@ -716,17 +716,17 @@ function game(){
     c.ondragend=finishActionDrag;
   });
 
-  $('[data-macro-group]').forEach(el=>el.ontoggle=()=>{el.open?expandedMacros.add(el.dataset.macroGroup):expandedMacros.delete(el.dataset.macroGroup);});
-  $('[data-macro-child]').forEach(el=>el.onchange=()=>{
+  $$('[data-macro-group]').forEach(el=>el.ontoggle=()=>{el.open?expandedMacros.add(el.dataset.macroGroup):expandedMacros.delete(el.dataset.macroGroup);});
+  $$('[data-macro-child]').forEach(el=>el.onchange=()=>{
     if(el.checked)checkedMacroChildren.add(el.dataset.macroChild);else checkedMacroChildren.delete(el.dataset.macroChild);
     const group=el.closest('[data-macro-group]');
-    const chosen=$('[data-macro-child]:checked',group).map(x=>cardByKey(x.dataset.macroChild)).filter(Boolean);
+    const chosen=$$('[data-macro-child]:checked',group).map(x=>cardByKey(x.dataset.macroChild)).filter(Boolean);
     const total=chosen.reduce((n,c)=>n+Number(c.cash_cost||0),0);
-    const label=$('[data-macro-total]',group),button=$('[data-macro-apply]',group);
+    const label=$$('[data-macro-total]',group),button=$$('[data-macro-apply]',group);
     if(label)label.textContent='เลือก '+chosen.length+' รายการ · ฿'+money(total);
     if(button)button.disabled=!chosen.length||!!state.room.paused_at;
   });
-  $('[data-macro-apply]').forEach(btn=>btn.onclick=()=>applyMacro(btn));
+  $$('[data-macro-apply]').forEach(btn=>btn.onclick=()=>applyMacro(btn));
   $('[data-quick-place]').forEach(b=>b.onclick=e=>{
     e.stopPropagation();
     quickPlaceCard(b.dataset.quickPlace,e.currentTarget);
@@ -837,7 +837,7 @@ function openSitePicker(cardKey,sites,anchor,x=null,y=null,onSite=null){
 async function applyMacro(btn){
   if(!state||state.room.paused_at)return;
   const scope=macroScope,group=btn.closest('[data-macro-group]'),id=btn.dataset.macroApply;
-  const chosen=$('[data-macro-child]:checked',group).map(x=>cardByKey(x.dataset.macroChild)).filter(Boolean);
+  const chosen=$$('[data-macro-child]:checked',group).map(x=>cardByKey(x.dataset.macroChild)).filter(Boolean);
   if(!chosen.length)return;
   if(chosen.some(c=>c.macro_id!==id))return toast('กรุณาเลือกขั้นตอนใน Macro เดียวกัน','error');
   const sites=availableSitesForCard(chosen[0]).filter(site=>chosen.every(c=>availableSitesForCard(c).includes(site)));
