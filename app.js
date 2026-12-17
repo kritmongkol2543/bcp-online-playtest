@@ -716,18 +716,18 @@ function game(){
     c.ondragend=finishActionDrag;
   });
 
-  $$('[data-macro-group]').forEach(el=>el.ontoggle=()=>{el.open?expandedMacros.add(el.dataset.macroGroup):expandedMacros.delete(el.dataset.macroGroup);});
-  $$('[data-macro-child]').forEach(el=>el.onchange=()=>{
+  $$$('[data-macro-group]').forEach(el=>el.ontoggle=()=>{el.open?expandedMacros.add(el.dataset.macroGroup):expandedMacros.delete(el.dataset.macroGroup);});
+  $$$('[data-macro-child]').forEach(el=>el.onchange=()=>{
     if(el.checked)checkedMacroChildren.add(el.dataset.macroChild);else checkedMacroChildren.delete(el.dataset.macroChild);
     const group=el.closest('[data-macro-group]');
-    const chosen=$$('[data-macro-child]:checked',group).map(x=>cardByKey(x.dataset.macroChild)).filter(Boolean);
+    const chosen=$$$('[data-macro-child]:checked',group).map(x=>cardByKey(x.dataset.macroChild)).filter(Boolean);
     const total=chosen.reduce((n,c)=>n+Number(c.cash_cost||0),0);
     const label=$$('[data-macro-total]',group),button=$$('[data-macro-apply]',group);
     if(label)label.textContent='เลือก '+chosen.length+' รายการ · ฿'+money(total);
     if(button)button.disabled=!chosen.length||!!state.room.paused_at;
   });
-  $$('[data-macro-apply]').forEach(btn=>btn.onclick=()=>applyMacro(btn));
-  $('[data-quick-place]').forEach(b=>b.onclick=e=>{
+  $$$('[data-macro-apply]').forEach(btn=>btn.onclick=()=>applyMacro(btn));
+  $$('[data-quick-place]').forEach(b=>b.onclick=e=>{
     e.stopPropagation();
     quickPlaceCard(b.dataset.quickPlace,e.currentTarget);
   });
@@ -837,7 +837,7 @@ function openSitePicker(cardKey,sites,anchor,x=null,y=null,onSite=null){
 async function applyMacro(btn){
   if(!state||state.room.paused_at)return;
   const scope=macroScope,group=btn.closest('[data-macro-group]'),id=btn.dataset.macroApply;
-  const chosen=$$('[data-macro-child]:checked',group).map(x=>cardByKey(x.dataset.macroChild)).filter(Boolean);
+  const chosen=$$$('[data-macro-child]:checked',group).map(x=>cardByKey(x.dataset.macroChild)).filter(Boolean);
   if(!chosen.length)return;
   if(chosen.some(c=>c.macro_id!==id))return toast('กรุณาเลือกขั้นตอนใน Macro เดียวกัน','error');
   const sites=availableSitesForCard(chosen[0]).filter(site=>chosen.every(c=>availableSitesForCard(c).includes(site)));
