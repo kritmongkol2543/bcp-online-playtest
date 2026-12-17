@@ -65,7 +65,7 @@ test('one CMC, one CMD, three CMT; five-player Ready indicator',async({page})=>{
   await page.goto('http://127.0.0.1:8765/',{waitUntil:'domcontentloaded'});
   await page.waitForTimeout(700);
   console.log('BROWSER_STATE_DIAGNOSTIC',JSON.stringify(await page.evaluate(()=>({
-   body:document.querySelector('#app')?.innerText?.slice(0,650),location:location.href,
+   body:document.querySelector('#app')?.innerText?.slice(0,650),toast:document.querySelector('#toast-root')?.innerText,location:location.href,
    mockReady:!!globalThis.__mockSupabaseClient,
    calls:globalThis.__mockCalls?.slice(0,8)
   }))));
