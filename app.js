@@ -37,6 +37,7 @@ const RULES_VERSION='basic-plan-macro-v2';
 const expandedMacros=new Set();
 const checkedMacroChildren=new Set();
 let macroScope='';
+let basicPlanDraft=null;
 
 let session = null;
 try { session=JSON.parse(localStorage.getItem(STORE)||'null'); } catch { try{localStorage.removeItem(STORE);}catch{} }
@@ -142,6 +143,9 @@ function errText(e){
     .replace('ROLE_CONFIRMATION_LOBBY_ONLY','การยืนยัน Role ทำได้เฉพาะก่อนเริ่มเกม')
     .replace('ACTIVE_ROLE_REQUIRED','ต้องยืนยันและได้รับ Role ก่อนเปิดคู่มือ CHP')
     .replace('ROLE_ALREADY_ACCEPTED','Role นี้มีผู้ยืนยันรับหน้าที่แล้ว')
+    .replace('BASIC_PLAN_RECORD_REQUIRED','บันทึกการประเมินและการตอบสนองตาม Basic Plan ก่อน Ready และทบทวนหลังเปิด Twist')
+    .replace('STALE_DECISION_CONTEXT','สถานการณ์เปลี่ยนแล้ว กรุณาตรวจ Round และ Twist ล่าสุด')
+    .replace('INVALID_BASIC_PLAN_RECORD','กรอกข้อมูลทั้งสามช่องให้ครบ (ไม่เกิน 1,200 ตัวอักษรต่อช่อง)')
     .replace('V2_BACKEND_NOT_READY','ระบบ V2 ยังไม่เปิดใช้งานกับฐานข้อมูลนี้')
     .replace('INVALID_MACRO_SELECTION','เลือกรายการย่อยที่อยู่ใน Macro เดียวกัน โดยไม่เลือกรายการซ้ำ')
     .replace('CARD_CHP_MISMATCH','Action ไม่ตรงกับ CHP ของ Deck')
@@ -250,7 +254,7 @@ async function refresh(first=false){
       $('#versionExit').onclick=()=>{saveSession(null);landing();};return;
     }
     const nextMacroScope=[nextState.room.id,nextState.room.current_round,nextState.me.role_key].join('|');
-    if(macroScope!==nextMacroScope){macroScope=nextMacroScope;expandedMacros.clear();checkedMacroChildren.clear();}
+    if(macroScope!==nextMacroScope){macroScope=nextMacroScope;expandedMacros.clear();checkedMacroChildren.clear();basicPlanDraft=null;}
     state=nextState;
     if(previousState?.room?.id===state?.room?.id &&
        previousState?.room?.current_round===state?.room?.current_round &&
@@ -492,6 +496,33 @@ function statsHtml(){
   const committed=Number(state.room.cash_committed??state.room.cash_remaining);
   return '<div class="game-dashboard"><div class="dashboard-summary"><div class="dashboard-name"><span class="eyebrow">SIMULATION LIVE ROUND</span><h1>Round '+round+' <span>/ 4</span></h1><p>ROOM · '+esc(state.room.code)+'</p></div><div class="round-track" aria-label="Round '+round+' of 4">'+[1,2,3,4].map(n=>'<span class="round-node '+(n<round?'complete':n===round?'current':'')+'"></span>').join('')+'</div></div><div class="stats"><div class="stat-timer"><small><span class="metric-symbol">◷</span> TIME REMAINING</small><b id="clock">--:--</b></div><div class="stat-cash"><small>CASH AVAILABLE</small><b>฿'+money(available)+'</b><div class="cash-ledger"><span class="cash-reserved" title="กันวงเงินไว้สำหรับการ์ดที่วาง ยังไม่หักเงินจริง">RESERVED ฿'+money(reserved)+'</span><span class="cash-committed" title="เงินคงเหลือหลังจบรอบที่คิดคะแนนแล้ว">COMMITTED ฿'+money(committed)+'</span></div></div><div><small>BUSINESS CONTINUITY</small><b>'+Number(state.room.business_continuity)+'</b></div><div class="stat-ready"><small>TEAM READY</small><b>'+ready+'<span> / 7</span></b><div class="ready-meter"><i style="width:'+(ready/7*100)+'%"></i></div></div></div></div>';
 }
+function basicPlanRecordCards(records){
+  if(!records.length)return '<p class="muted">ยังไม่มีข้อมูลที่ส่งจาก Role ที่คุณสามารถดูได้</p>';
+  return records.map(r=>'<article class="bp-record"><header><b>'+esc(ROLE_LABEL[r.role_key]||r.role_key)+'</b><small>'+(r.round_no?'Round '+esc(r.round_no)+' · ':'')+(r.twist_reviewed?'หลัง Twist':'ก่อน Twist')+'</small></header><p><b>ระดับวิกฤต:</b> '+esc(r.crisis_level??'ยังประเมินไม่ได้')+'</p><p><b>สถานการณ์:</b> '+esc(r.situation)+'</p><p><b>ข้อเสนอ:</b> '+esc(r.proposed_response)+'</p><p><b>เหตุผลและการประสานงาน:</b> '+esc(r.rationale)+'</p></article>').join('');
+}
+function basicPlanHtml(){
+  const role=state.me.role_key,records=state.basic_plan||[],own=records.find(r=>r.role_key===role),draft=basicPlanDraft||own||{},paused=!!state.room.paused_at,stale=own&&!!own.twist_reviewed!==!!state.room.twist_revealed;
+  const guide=role==='CMD'?'รวบรวมข้อมูล 3 Site ประเมินผลกระทบและเสนอแนวทางต่อ CMC':role?.startsWith('CMC_')?'พิจารณาข้อเสนอ CMD ระบุข้อเสนอจาก Site และเงื่อนไขที่ต้องพิจารณาร่วมกัน':'ประเมินผลกระทบของ Site รายงาน CMD และเสนอการดำเนินงานที่จำเป็น';
+  return '<section class="panel bp-panel" id="basicPlanPanel"><div class="panel-head"><div><span class="eyebrow">BASIC PLAN · DECISION RECORD</span><h2>บันทึกการประเมินและตัดสินใจ</h2><p>ฝึกการประเมินสถานการณ์ การรายงาน การตัดสินใจตามอำนาจ และการประสานงาน แยกจากคะแนน Action เดิม</p></div></div>'+ (role?'<div class="bp-form"><p>'+esc(guide)+'</p><label>ระดับวิกฤตตาม Basic Plan (ไม่ใช่ CHP Level)<select id="bpLevel" class="select" '+(paused?'disabled':'')+'><option value="">ยังประเมินไม่ได้ / ต้องการข้อมูล</option>'+[1,2,3].map(n=>'<option value="'+n+'" '+(String(draft.crisis_level??'')===String(n)?'selected':'')+'>Level '+n+'</option>').join('')+'</select></label><label>สถานการณ์และผลกระทบที่ทราบ<textarea id="bpSituation" maxlength="1200" rows="3" '+(paused?'disabled':'')+'>'+esc(draft.situation||'')+'</textarea></label><label>การตอบสนองหรือข้อเสนอ<textarea id="bpResponse" maxlength="1200" rows="3" '+(paused?'disabled':'')+'>'+esc(draft.proposed_response||'')+'</textarea></label><label>เหตุผล ข้อมูลที่ยังขาด และผู้ที่ต้องประสาน<textarea id="bpRationale" maxlength="1200" rows="3" '+(paused?'disabled':'')+'>'+esc(draft.rationale||'')+'</textarea></label><div class="bp-save-row"><small>'+(stale?'กรุณาทบทวนและส่งบันทึกใหม่หลัง Twist':own?'บันทึกแล้ว · แก้ไขได้จนกว่าจะล็อกรอบ':'ต้องส่งบันทึกก่อน Ready')+'</small><button id="bpSave" class="btn primary small" '+(paused?'disabled':'')+'>บันทึก Decision</button></div></div>':'<p class="muted">Facilitator สามารถติดตามบันทึกจากผู้เล่น โดยไม่ตัดสินใจแทน Role</p>')+'<div class="bp-records"><h3>บันทึกที่เกี่ยวข้อง</h3>'+basicPlanRecordCards(records)+'</div></section>';
+}
+function captureBasicPlanDraft(){
+  if(!$('#bpSituation'))return;
+  basicPlanDraft={crisis_level:$('#bpLevel').value||null,situation:$('#bpSituation').value,proposed_response:$('#bpResponse').value,rationale:$('#bpRationale').value};
+}
+async function saveBasicPlan(btn){
+  captureBasicPlanDraft();
+  const d=basicPlanDraft;if(!d)return;
+  if([d.situation,d.proposed_response,d.rationale].some(v=>!v.trim()))return toast('กรอกสถานการณ์ ข้อเสนอ และเหตุผลให้ครบ','error');
+  const roomId=state.room.id,round=state.room.current_round,twist=!!state.room.twist_revealed,scope=macroScope;
+  return withButtonBusy(btn,'กำลังบันทึก…',async()=>{
+    try{
+      await rpc('bcp_web_record_basic_plan_v2',{p_room_id:roomId,p_session_token:session.token,p_round_no:round,p_crisis_level:d.crisis_level?Number(d.crisis_level):null,p_situation:d.situation,p_proposed_response:d.proposed_response,p_rationale:d.rationale,p_twist_reviewed:twist});
+      if(scope===macroScope)basicPlanDraft=null;
+      await refresh();
+      toast('บันทึก Basic Plan แล้ว','success');
+    }catch(e){toast(errText(e),'error');}
+  });
+}
 function workflowHtml(){
   const placed=(state.placements||[]).filter(p=>!p.removed_at).length;
   return '<div class="basic-plan-prompt"><b>Basic Plan first</b><span>ประเมินเหตุและระดับวิกฤต → รายงาน CMD กลาง → เสนอ CMC ตามอำนาจ → ประสานแผนและติดตามผลก่อน Ready</span><small>CMC แยก Site เพื่อให้ข้อมูลและฝึกตัดสินใจ ไม่ใช่การประกาศใช้ BCP ระดับบริษัทโดยอิสระ</small></div><div class="workflow-guide" aria-label="ขั้นตอนการตัดสินใจ"><span class="flow-stage current"><b>01</b> Situation & Basic Plan</span><span class="flow-divider">›</span><span class="flow-stage '+(selectedChp?'current':'')+'"><b>02</b> Assess & select CHP</span><span class="flow-divider">›</span><span class="flow-stage '+(placed?'current':'')+'"><b>03</b> Coordinate response <small>'+placed+' ใบ</small></span><span class="flow-divider">›</span><span class="flow-stage">'+(state.me.ready_to_lock?'<span class="flow-check">✓</span>':'<b>04</b>')+' Ready to Lock</span></div>';
@@ -611,13 +642,13 @@ function game(){
     pendingGameRender=true;
     return;
   }
-  const gameMarkup='<main class="page">'+consequenceHtml()+statsHtml()+(state.room.paused_at?'<div class="pause-banner"><b>GAME PAUSED</b><span>Timer และการเปลี่ยน Decision ถูกหยุดชั่วคราว — Admin Resume เพื่อเล่นต่อ</span></div>':'')+'<div class="game-layout"><div class="main-stack">'+workflowHtml()+storyHtml()+'<div class="play-workspace"><div class="play-hand-col">'+handHtml()+'</div><div class="play-timeline-col">'+decksHtml()+'</div></div></div>'+teamHtml()+'</div></main>';
+  const gameMarkup='<main class="page">'+consequenceHtml()+statsHtml()+(state.room.paused_at?'<div class="pause-banner"><b>GAME PAUSED</b><span>Timer และการเปลี่ยน Decision ถูกหยุดชั่วคราว — Admin Resume เพื่อเล่นต่อ</span></div>':'')+'<div class="game-layout"><div class="main-stack">'+workflowHtml()+storyHtml()+basicPlanHtml()+'<div class="play-workspace"><div class="play-hand-col">'+handHtml()+'</div><div class="play-timeline-col">'+decksHtml()+'</div></div></div>'+teamHtml()+'</div></main>';
   const sameRound=renderedGameKey===gameKey&&!!document.querySelector('#app .game-layout');
   if(sameRound){
     const holder=document.createElement('div');
     holder.innerHTML=gameMarkup;
     const beforeY=window.scrollY;
-    for(const selector of ['.stat-cash','.game-dashboard .stats>div:nth-child(3)','.stat-ready','.workflow-guide','#situationPanel','#privateDeck','#sharedTimeline','.team-panel']){
+    for(const selector of ['.stat-cash','.game-dashboard .stats>div:nth-child(3)','.stat-ready','.workflow-guide','#situationPanel','#basicPlanPanel','#privateDeck','#sharedTimeline','.team-panel']){
       const old=document.querySelector(selector),next=holder.querySelector(selector);
       if(!old||!next||old.outerHTML===next.outerHTML)continue;
       const selectors=selector==='#sharedTimeline'?['.site-columns','[data-site-drop]']:['.member-list'];
@@ -640,6 +671,8 @@ function game(){
   if(consequenceDone)consequenceDone.onclick=()=>{const r=(state.round_results||[]).at(-1);if(r)sessionStorage.setItem(consequenceKey(r.round_no),'1');game();};
   if($('#soloRoleSwitcher')) $('#soloRoleSwitcher').onchange=e=>switchSoloRole(e.target.value);
   if($('#readyBtn')) $('#readyBtn').onclick=e=>toggleReady(e.currentTarget);
+  if($('#bpSave')) $('#bpSave').onclick=e=>saveBasicPlan(e.currentTarget);
+  ['bpLevel','bpSituation','bpResponse','bpRationale'].forEach(id=>{const el=document.getElementById(id);if(el)el.oninput=captureBasicPlanDraft;});
   if($('#adminTwistBtn')) $('#adminTwistBtn').onclick=e=>adminManualTwist(e.currentTarget);
   if($('#adminReadyAllBtn')) $('#adminReadyAllBtn').onclick=e=>adminForceRound(e.currentTarget,false);
   if($('#adminFinishBtn')) $('#adminFinishBtn').onclick=e=>adminForceRound(e.currentTarget,true);
@@ -1201,7 +1234,7 @@ async function debrief(){
     const history='<details class="panel full-replay"><summary>EVENT REPLAY · '+events.length+' EVENTS</summary><div class="replay-list">'+events.map(e=>replayEventLabel(e,catalog,members)).join('')+'</div></details>';
     const headline=isDefeat?'MISSION FAILED · BC = 0':'SIMULATION COMPLETE';
     const feedbackView='<section class="panel playtest-panel"><div class="panel-head"><div><span class="eyebrow">PLAYTEST FEEDBACK</span><h2>Playtest Evaluation</h2><p>5 มิติของการทดสอบ ก่อนออกแบบกิจกรรมจริง</p></div></div><div id="feedbackResults">'+feedbackStatsHtml(feedback)+'</div><div class="feedback-form">'+playtestFormHtml(!!state.me.role_key)+'</div></section>';
-    shell('<main class="page debrief-page">'+(consequence&&!sessionStorage.getItem(consequenceKey(consequence.round_no))?consequenceHtml():'')+'<section class="panel debrief-intro"><span class="eyebrow">'+esc(headline)+'</span><h1>Decision Debrief</h1><p>เปรียบเทียบการ์ดที่ควรใช้กับการตัดสินใจจริง เพื่อค้นหาจุดปรับปรุงเกม</p>'+totals+'<div class="result-grid">'+roundup+'</div></section><section class="panel debrief-analysis"><div class="panel-head"><div><h2>Expected vs Actual</h2><p>เฉลย CHP, Level และการ์ดที่ขาดหรือใช้ผิด เปิดให้ดูหลังจบ Simulation เท่านั้น</p></div></div>'+comparisons+'</section>'+history+feedbackView+'</main>','<button id="leaveBtn" class="btn small ghost">EXIT</button>');
+    shell('<main class="page debrief-page">'+(consequence&&!sessionStorage.getItem(consequenceKey(consequence.round_no))?consequenceHtml():'')+'<section class="panel debrief-intro"><span class="eyebrow">'+esc(headline)+'</span><h1>Decision Debrief</h1><p>เปรียบเทียบการ์ดที่ควรใช้กับการตัดสินใจจริง เพื่อค้นหาจุดปรับปรุงเกม</p>'+totals+'<div class="result-grid">'+roundup+'</div></section><section class="panel bp-panel"><div class="panel-head"><div><h2>Basic Plan Decision Debrief</h2><p>ทบทวนการประเมิน เหตุผล การประสานงานและข้อเสนอของแต่ละ Role · ไม่ใช่คะแนนอัตโนมัติ</p></div></div>'+basicPlanRecordCards(d.basic_plan_records||[])+'</section><section class="panel debrief-analysis"><div class="panel-head"><div><h2>Expected vs Actual</h2><p>เฉลย CHP, Level และการ์ดที่ขาดหรือใช้ผิด เปิดให้ดูหลังจบ Simulation เท่านั้น</p></div></div>'+comparisons+'</section>'+history+feedbackView+'</main>','<button id="leaveBtn" class="btn small ghost">EXIT</button>');
     $('#leaveBtn').onclick=e=>leave(e.currentTarget);
     if($('#savePlaytestFeedback'))$('#savePlaytestFeedback').onclick=e=>savePlaytestFeedback(e.currentTarget);
   }catch(e){
