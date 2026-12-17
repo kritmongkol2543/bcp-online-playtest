@@ -136,7 +136,7 @@ function errText(e){
     .replace('ROLE_HOLDER_STILL_ONLINE','เจ้าของ Role เดิมยัง Online อยู่')
     .replace('TARGET_ALREADY_HAS_ROLE','ผู้เล่นนี้มี Role อยู่แล้ว')
     .replace('SOLO_REVEAL_TWIST_FIRST','Round นี้มี Twist — เปิด Twist แล้วตรวจและปรับการ์ดก่อนจบรอบ')
-    .replace('SOLO_TEST_5_VIRTUAL_ROLES_REQUIRED','ต้องเป็นห้องทดสอบที่มี Virtual Roles ครบ 7 คน')
+    .replace('SOLO_TEST_5_VIRTUAL_ROLES_REQUIRED','ต้องเป็นห้องทดสอบที่มี Virtual Roles ครบ 5 คน')
     .replace('SOLO_TEST_ONLY','ใช้ได้เฉพาะห้อง Solo Test')
     .replace('CLEAR_ROLE_ASSIGNMENTS_BEFORE_SOLO_TEST','ยกเลิกคำเชิญ Role ที่กำลัง WAITING และถอน Role ที่ยืนยันแล้ว ก่อนเปิด Solo Test')
     .replace('NO_PENDING_ROLE','คำเชิญ Role นี้ถูกยกเลิกหรือมีการมอบหมายใหม่แล้ว')
