@@ -4,7 +4,7 @@
 DO $regression$
 DECLARE 
  v_set int; v_round int; v_room uuid; v_admin text; v_created jsonb; v_solo jsonb; v_session jsonb;
- v_cmd text; v_cmc_ho text; v_cmt_ho text; v_hand jsonb; v_action record; v_role text; v_token text;
+ v_cmd text; v_cmc text; v_cmt_ho text; v_hand jsonb; v_action record; v_role text; v_token text;
  v_macro text; v_keys text[]; v_sites text[]; v_price bigint; v_before bigint; v_after bigint; v_result jsonb;
  v_expected bigint; v_count int; v_msg text;
 BEGIN
@@ -14,17 +14,17 @@ BEGIN
   v_created:=public.bcp_web_create_room('Rollback-only V2 regression','QA Facilitator');
   v_room:=(v_created->'room'->>'id')::uuid; v_admin:=v_created->>'session_token';
   v_solo:=public.bcp_web_enable_solo_test(v_room,v_admin);
-  IF jsonb_array_length(v_solo->'sessions')<>7 THEN RAISE EXCEPTION 'TEST_SOLO_ROLE_COUNT'; END IF;
+  IF jsonb_array_length(v_solo->'sessions')<>5 THEN RAISE EXCEPTION 'TEST_SOLO_ROLE_COUNT'; END IF;
   IF (SELECT count(*) FROM jsonb_array_elements(v_solo->'sessions') s WHERE s->>'role_key'='CMD')<>1 THEN RAISE EXCEPTION 'TEST_SINGLE_CMD'; END IF;
-  IF (SELECT count(*) FROM jsonb_array_elements(v_solo->'sessions') s WHERE s->>'role_key' IN ('CMC_HO','CMC_PPD','CMC_NKL'))<>3 THEN RAISE EXCEPTION 'TEST_SITE_CMC'; END IF;
+  IF (SELECT count(*) FROM jsonb_array_elements(v_solo->'sessions') s WHERE s->>'role_key'='CMC')<>1 THEN RAISE EXCEPTION 'TEST_SINGLE_GLOBAL_CMC'; END IF;
   SELECT s->>'session_token' INTO v_cmd FROM jsonb_array_elements(v_solo->'sessions') s WHERE s->>'role_key'='CMD';
-  SELECT s->>'session_token' INTO v_cmc_ho FROM jsonb_array_elements(v_solo->'sessions') s WHERE s->>'role_key'='CMC_HO';
+  SELECT s->>'session_token' INTO v_cmc FROM jsonb_array_elements(v_solo->'sessions') s WHERE s->>'role_key'='CMC';
   SELECT s->>'session_token' INTO v_cmt_ho FROM jsonb_array_elements(v_solo->'sessions') s WHERE s->>'role_key'='CMT_HO';
   PERFORM public.bcp_web_start_game(v_room,v_admin,v_set::smallint,11000000,900,360);
   v_hand:=public.bcp_web_get_state(v_room,v_cmd);
   IF v_hand->'room'->>'rules_version'<>'basic-plan-macro-v2' THEN RAISE EXCEPTION 'TEST_VERSION'; END IF;
   IF NOT EXISTS(SELECT 1 FROM jsonb_array_elements(v_hand->'hand') c WHERE c->>'card_key' LIKE 'HO:%') OR NOT EXISTS(SELECT 1 FROM jsonb_array_elements(v_hand->'hand') c WHERE c->>'card_key' LIKE 'Factory:%') THEN RAISE EXCEPTION 'TEST_CMD_CROSS_SITE_HAND'; END IF;
-  IF EXISTS(SELECT 1 FROM jsonb_array_elements(public.bcp_web_get_state(v_room,v_cmc_ho)->'hand') c WHERE c->>'card_key' NOT LIKE 'HO:%') THEN RAISE EXCEPTION 'TEST_CMC_PRIVATE_HAND'; END IF;
+  IF NOT EXISTS(SELECT 1 FROM jsonb_array_elements(public.bcp_web_get_state(v_room,v_cmc)->'hand') c WHERE c->>'card_key' LIKE 'HO:%') OR NOT EXISTS(SELECT 1 FROM jsonb_array_elements(public.bcp_web_get_state(v_room,v_cmc)->'hand') c WHERE c->>'card_key' LIKE 'Factory:%') THEN RAISE EXCEPTION 'TEST_CMC_GLOBAL_HAND'; END IF;
   IF EXISTS(SELECT 1 FROM jsonb_array_elements(v_hand->'hand') c WHERE c->>'macro_id' IS NULL) THEN RAISE EXCEPTION 'TEST_MISSING_MACRO_ID'; END IF;
   IF v_set=1 THEN
    BEGIN
@@ -36,8 +36,9 @@ BEGIN
    END;
    PERFORM public.bcp_web_record_basic_plan_v2(v_room,v_cmt_ho,1::smallint,2::smallint,'QA HO situation','QA site response','QA evidence',false);
    IF NOT EXISTS(SELECT 1 FROM jsonb_array_elements(public.bcp_web_get_state(v_room,v_cmd)->'basic_plan') a WHERE a->>'role_key'='CMT_HO') THEN RAISE EXCEPTION 'TEST_CMD_REPORT_SCOPE'; END IF;
-   SELECT a->>'session_token' INTO v_token FROM jsonb_array_elements(v_solo->'sessions') a WHERE a->>'role_key'='CMC_NKL';
-   IF EXISTS(SELECT 1 FROM jsonb_array_elements(public.bcp_web_get_state(v_room,v_token)->'basic_plan') a WHERE a->>'role_key'='CMT_HO') THEN RAISE EXCEPTION 'TEST_CMC_WRONG_SITE_REPORT_LEAK'; END IF;
+   SELECT a->>'session_token' INTO v_token FROM jsonb_array_elements(v_solo->'sessions') a WHERE a->>'role_key'='CMT_NKL';
+    IF NOT EXISTS(SELECT 1 FROM jsonb_array_elements(public.bcp_web_get_state(v_room,v_cmc)->'basic_plan') a WHERE a->>'role_key'='CMT_HO') THEN RAISE EXCEPTION 'TEST_GLOBAL_CMC_SEES_HO'; END IF;
+   IF EXISTS(SELECT 1 FROM jsonb_array_elements(public.bcp_web_get_state(v_room,v_token)->'basic_plan') a WHERE a->>'role_key'='CMT_HO') THEN RAISE EXCEPTION 'TEST_CMT_WRONG_SITE_REPORT_LEAK'; END IF;
    PERFORM public.bcp_web_record_basic_plan_v2(v_room,v_cmd,1::smallint,NULL,'QA combined assessment','QA proposal','QA known and unknown facts',false);
    PERFORM public.bcp_web_set_ready(v_room,v_cmd,true);
    IF NOT (public.bcp_web_get_state(v_room,v_cmd)->'me'->>'ready_to_lock')::boolean THEN RAISE EXCEPTION 'TEST_READY_AFTER_BP'; END IF;
@@ -62,7 +63,7 @@ BEGIN
     IF v_msg<>'INVALID_MACRO_SELECTION' THEN RAISE; END IF;
    END;
    BEGIN
-    PERFORM public.bcp_web_play_macro_v2(v_room,v_cmc_ho,'PPD',v_macro,v_keys);
+    PERFORM public.bcp_web_play_macro_v2(v_room,v_cmt_ho,'PPD',v_macro,v_keys);
     RAISE EXCEPTION 'TEST_WRONG_ROLE_NOT_REJECTED';
    EXCEPTION WHEN OTHERS THEN
     GET STACKED DIAGNOSTICS v_msg=MESSAGE_TEXT;
@@ -97,9 +98,9 @@ BEGIN
    -- macro remains separate, preserving interleaved source action order.
    FOR v_action IN
     WITH mapped AS (
-      SELECT s.*,m.macro_id,CASE WHEN a.owner_label='CMC' AND 'CMC'=ANY(a.allowed_roles) THEN 'CMC_'||s.site
+      SELECT s.*,m.macro_id,CASE WHEN a.owner_label='CMC' AND 'CMC'=ANY(a.allowed_roles) THEN 'CMC'
       WHEN 'CMD'=ANY(a.allowed_roles) THEN 'CMD'
-      WHEN 'CMC'=ANY(a.allowed_roles) THEN 'CMC_'||s.site
+      WHEN 'CMC'=ANY(a.allowed_roles) THEN 'CMC'
       WHEN 'CMT'=ANY(a.allowed_roles) OR 'LRTs'=ANY(a.allowed_roles) THEN 'CMT_'||s.site ELSE NULL END role_key,
       CASE WHEN s.source='Base' THEN 0 ELSE 1 END phase_no
       FROM bcp_private.scenario_actions s JOIN bcp_private.action_master a USING(card_key)
