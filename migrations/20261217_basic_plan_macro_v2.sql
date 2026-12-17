@@ -13,6 +13,21 @@ ALTER TABLE public.bcp_web_members DROP CONSTRAINT bcp_web_members_role_key_chec
 ALTER TABLE public.bcp_web_members ADD CONSTRAINT bcp_web_members_role_key_check CHECK (role_key IS NULL OR role_key IN ('CMC','CMD_HO','CMD_PPD','CMD_NKL','CMC_HO','CMC_PPD','CMC_NKL','CMD','CMT_HO','CMT_PPD','CMT_NKL'));
 ALTER TABLE public.bcp_web_members DROP CONSTRAINT bcp_web_members_pending_role_valid;
 ALTER TABLE public.bcp_web_members ADD CONSTRAINT bcp_web_members_pending_role_valid CHECK (pending_role_key IS NULL OR pending_role_key IN ('CMC','CMD_HO','CMD_PPD','CMD_NKL','CMC_HO','CMC_PPD','CMC_NKL','CMD','CMT_HO','CMT_PPD','CMT_NKL'));
+CREATE TABLE bcp_private.web_basic_plan_records_v2 (
+ room_id uuid NOT NULL REFERENCES public.bcp_web_rooms(id) ON DELETE CASCADE,
+ round_no smallint NOT NULL CHECK (round_no BETWEEN 1 AND 4),
+ role_key text NOT NULL CHECK (role_key IN ('CMD','CMC_HO','CMC_PPD','CMC_NKL','CMT_HO','CMT_PPD','CMT_NKL')),
+ member_id uuid NOT NULL REFERENCES public.bcp_web_members(id) ON DELETE CASCADE,
+ crisis_level smallint CHECK (crisis_level BETWEEN 1 AND 3),
+ situation text NOT NULL CHECK (char_length(situation) BETWEEN 1 AND 1200),
+ proposed_response text NOT NULL CHECK (char_length(proposed_response) BETWEEN 1 AND 1200),
+ rationale text NOT NULL CHECK (char_length(rationale) BETWEEN 1 AND 1200),
+ twist_reviewed boolean NOT NULL,
+ submitted_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY(room_id,round_no,role_key)
+);
+REVOKE ALL ON bcp_private.web_basic_plan_records_v2 FROM PUBLIC,anon,authenticated;
+
 CREATE TABLE bcp_private.web_macro_map_v2 (
  card_key text PRIMARY KEY REFERENCES bcp_private.action_master(card_key),
  macro_id text NOT NULL, macro_title text NOT NULL, site_type text NOT NULL,
@@ -1051,6 +1066,11 @@ begin
       'ready_to_lock',v_member.ready_to_lock
     ),
     'story',v_story,
+    'basic_plan',(
+      select coalesce(jsonb_agg(jsonb_build_object('role_key',b.role_key,'crisis_level',b.crisis_level,'situation',b.situation,'proposed_response',b.proposed_response,'rationale',b.rationale,'twist_reviewed',b.twist_reviewed,'submitted_at',b.submitted_at) order by b.role_key),'[]'::jsonb)
+      from bcp_private.web_basic_plan_records_v2 b where b.room_id=p_room_id and b.round_no=v_room.current_round
+        and (v_member.is_admin or v_member.role_key='CMD' or (v_member.role_key is not null and (b.role_key='CMD' or b.role_key=v_member.role_key or bcp_private.web_role_site(b.role_key)=v_site)))
+    ),
     'hand',v_hand,
     'members',(
       select coalesce(jsonb_agg(jsonb_build_object(
@@ -1612,6 +1632,8 @@ begin
   if v_room.id is null or v_room.status<>'playing' then raise exception 'GAME_NOT_PLAYING'; end if;
   if v_room.paused_at is not null then raise exception 'GAME_PAUSED'; end if;
 
+  if coalesce(p_ready,false) and not exists (select 1 from bcp_private.web_basic_plan_records_v2 b where b.room_id=p_room_id and b.round_no=v_room.current_round and b.role_key=v_member.role_key and b.member_id=v_member.id and b.twist_reviewed=v_room.twist_revealed) then raise exception 'BASIC_PLAN_RECORD_REQUIRED'; end if;
+
   update public.bcp_web_members
   set ready_to_lock=coalesce(p_ready,false),updated_at=now()
   where id=v_member.id
@@ -1730,6 +1752,31 @@ begin
   );
 end $function$;
 
+CREATE OR REPLACE FUNCTION public.bcp_web_record_basic_plan_v2(p_room_id uuid,p_session_token text,p_round_no smallint,p_crisis_level smallint,p_situation text,p_proposed_response text,p_rationale text,p_twist_reviewed boolean)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'pg_catalog','public','bcp_private' AS $bp$
+DECLARE v_member public.bcp_web_members; v_room public.bcp_web_rooms;
+BEGIN
+ SELECT * INTO v_room FROM public.bcp_web_rooms WHERE id=p_room_id FOR UPDATE;
+ IF v_room.id IS NULL OR v_room.status<>'playing' THEN RAISE EXCEPTION 'GAME_NOT_PLAYING'; END IF;
+ IF v_room.paused_at IS NOT NULL THEN RAISE EXCEPTION 'GAME_PAUSED'; END IF;
+ IF p_round_no IS DISTINCT FROM v_room.current_round OR p_twist_reviewed IS DISTINCT FROM v_room.twist_revealed THEN RAISE EXCEPTION 'STALE_DECISION_CONTEXT'; END IF;
+ SELECT * INTO v_member FROM public.bcp_web_members WHERE id=bcp_private.web_member_id(p_room_id,p_session_token) AND left_at IS NULL;
+ IF v_member.id IS NULL OR COALESCE(v_member.role_key,'') NOT IN ('CMD','CMC_HO','CMC_PPD','CMC_NKL','CMT_HO','CMT_PPD','CMT_NKL') THEN RAISE EXCEPTION 'ROLE_REQUIRED'; END IF;
+ IF (p_crisis_level IS NOT NULL AND p_crisis_level NOT BETWEEN 1 AND 3) OR char_length(btrim(coalesce(p_situation,''))) NOT BETWEEN 1 AND 1200 OR char_length(btrim(coalesce(p_proposed_response,''))) NOT BETWEEN 1 AND 1200 OR char_length(btrim(coalesce(p_rationale,''))) NOT BETWEEN 1 AND 1200 THEN
+  RAISE EXCEPTION 'INVALID_BASIC_PLAN_RECORD';
+ END IF;
+ INSERT INTO bcp_private.web_basic_plan_records_v2(room_id,round_no,role_key,member_id,crisis_level,situation,proposed_response,rationale,twist_reviewed)
+ VALUES(p_room_id,p_round_no,v_member.role_key,v_member.id,p_crisis_level,btrim(p_situation),btrim(p_proposed_response),btrim(p_rationale),p_twist_reviewed)
+ ON CONFLICT(room_id,round_no,role_key) DO UPDATE SET member_id=excluded.member_id,crisis_level=excluded.crisis_level,situation=excluded.situation,proposed_response=excluded.proposed_response,rationale=excluded.rationale,twist_reviewed=excluded.twist_reviewed,submitted_at=now();
+ PERFORM bcp_private.web_reset_ready(p_room_id);
+ -- Keep participant text in the access-controlled record table, not a public realtime signal.
+ PERFORM bcp_private.web_log_event(p_room_id,p_round_no,'basic_plan_recorded',v_member.id,jsonb_build_object('role_key',v_member.role_key,'twist_reviewed',p_twist_reviewed));
+ PERFORM bcp_private.web_touch(p_room_id);
+ RETURN jsonb_build_object('saved',true,'round_no',p_round_no,'role_key',v_member.role_key);
+END $bp$;
+REVOKE ALL ON FUNCTION public.bcp_web_record_basic_plan_v2(uuid,text,smallint,smallint,text,text,text,boolean) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.bcp_web_record_basic_plan_v2(uuid,text,smallint,smallint,text,text,text,boolean) TO anon,authenticated;
+
 CREATE OR REPLACE FUNCTION public.bcp_web_play_macro_v2(p_room_id uuid, p_session_token text, p_site text, p_macro_id text, p_card_keys text[])
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'pg_catalog','public','bcp_private' AS $macro$
 DECLARE v_key text; v_items jsonb:='[]'::jsonb; v_count int; v_room public.bcp_web_rooms;
@@ -1758,5 +1805,92 @@ CREATE OR REPLACE FUNCTION public.bcp_web_rules_version() RETURNS text
 LANGUAGE sql STABLE SET search_path TO 'pg_catalog' AS $version$ SELECT 'basic-plan-macro-v2'::text $version$;
 REVOKE ALL ON FUNCTION public.bcp_web_rules_version() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.bcp_web_rules_version() TO anon,authenticated;
+
+CREATE OR REPLACE FUNCTION public.bcp_web_get_debrief(p_room_id uuid, p_session_token text)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'pg_catalog', 'public', 'bcp_private'
+AS $function$
+declare
+  v_member_id uuid;
+  v_room public.bcp_web_rooms;
+begin
+  v_member_id:=bcp_private.web_member_id(p_room_id,p_session_token);
+  if v_member_id is null then raise exception 'MEMBER_REQUIRED'; end if;
+
+  select * into v_room from public.bcp_web_rooms where id=p_room_id;
+  if v_room.id is null then raise exception 'ROOM_NOT_FOUND'; end if;
+  if v_room.status<>'completed' then raise exception 'DEBRIEF_AVAILABLE_AFTER_ROUND_4'; end if;
+
+  return jsonb_build_object(
+    'room',jsonb_build_object(
+      'id',v_room.id,'code',v_room.code,'title',v_room.title,
+      'business_continuity',v_room.business_continuity,
+      'starting_cash',v_room.starting_cash,'cash_remaining',v_room.cash_remaining
+    ),
+    'rounds',(
+      select coalesce(jsonb_agg(jsonb_build_object(
+        'round_no',rr.round_no,
+        'summary',jsonb_build_object(
+          'bc_loss',rr.bc_loss,'bc_after',rr.bc_after,
+          'cash_used_round',rr.cash_used_round,'cash_after',rr.cash_after,
+          'outcome',rr.outcome,'locked_at',rr.locked_at
+        ),
+        'scoring',sd.details
+      ) order by rr.round_no),'[]'::jsonb)
+      from public.bcp_web_round_results rr
+      left join bcp_private.web_round_scoring_details sd
+        on sd.room_id=rr.room_id and sd.round_no=rr.round_no
+      where rr.room_id=p_room_id
+    ),
+    'basic_plan_records',(
+      select coalesce(jsonb_agg(jsonb_build_object('round_no',b.round_no,'role_key',b.role_key,'crisis_level',b.crisis_level,'situation',b.situation,'proposed_response',b.proposed_response,'rationale',b.rationale,'twist_reviewed',b.twist_reviewed,'submitted_at',b.submitted_at) order by b.round_no,b.role_key),'[]'::jsonb)
+      from bcp_private.web_basic_plan_records_v2 b where b.room_id=p_room_id
+    ),
+    'answer_key',(
+      select coalesce(jsonb_agg(jsonb_build_object(
+        'round_no',sa.round_no,'site',sa.site,'chp_code',sa.chp_code,
+        'level',sa.actual_level,'source',case when v_room.scenario_set=3 and sa.round_no=3 and sa.site='PPD' and sa.source='Twist' then 'Base' else sa.source end,'seq',sa.seq,
+        'card_key',sa.card_key,'title',am.action_title,'detail',am.detail,
+        'role',am.owner_label,'cash_cost',am.cash_cost,'bc_loss',sa.bc_loss
+      ) order by sa.round_no,sa.site,sa.chp_code,sa.seq),'[]'::jsonb)
+      from bcp_private.scenario_actions sa
+      join bcp_private.action_master am on am.card_key=sa.card_key
+      where sa.scenario_set=v_room.scenario_set and sa.round_no<=v_room.current_round
+        and (
+          v_room.scenario_set<>3 or sa.round_no<>3 or sa.source<>'Twist'
+          or exists (
+            select 1
+            from bcp_private.web_round_scoring_details d,
+                 lateral jsonb_array_elements(d.details->'expected_chps') ec
+            where d.room_id=p_room_id and d.round_no=3
+              and ec->>'site'=sa.site and ec->>'chp_code'=sa.chp_code
+              and (ec->>'expected_cards')::int >= case when sa.site='PPD' then 3 else 1 end
+          )
+        )
+    ),
+    'card_catalog',(
+      select coalesce(jsonb_agg(jsonb_build_object(
+        'card_key',a.card_key,'title',a.action_title,'chp_code',a.chp_code,
+        'role',a.owner_label,'cash_cost',a.cash_cost,'site_type',a.site_type
+      ) order by a.chp_code,a.action_no),'[]'::jsonb)
+      from bcp_private.action_master a
+    ),
+    'members',(
+      select coalesce(jsonb_agg(jsonb_build_object(
+        'id',m.id,'display_name',m.display_name,'role_key',m.role_key,'is_bot',m.is_bot
+      ) order by m.joined_at),'[]'::jsonb)
+      from public.bcp_web_members m where m.room_id=p_room_id
+    ),
+    'replay',(
+      select coalesce(jsonb_agg(jsonb_build_object(
+        'id',e.id,'round_no',e.round_no,'event_type',e.event_type,
+        'actor_member_id',e.actor_member_id,'payload',e.payload,'created_at',e.created_at
+      ) order by e.created_at),'[]'::jsonb)
+      from public.bcp_web_events e where e.room_id=p_room_id
+    )
+  );
+end $function$;
 
 COMMIT;
